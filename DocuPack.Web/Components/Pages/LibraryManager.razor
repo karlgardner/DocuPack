@@ -7,7 +7,7 @@
 
 <PageTitle>Manage Libraries - DocuPack</PageTitle>
 
-<div class="dp-workspace">
+<div class="dp-workspace" tabindex="-1" @onkeydown="HandleGlobalKeyDown">
     <!-- Top Bar Navigation -->
     <header class="dp-header">
         <div class="dp-brand">
@@ -46,6 +46,10 @@
                     }
                 </div>
             }
+
+            <button type="button" class="dp-btn-action secondary" @onclick="() => showHelpModal = true" title="Open Library Management Help &amp; User Guide">
+                <span>❓ Help</span>
+            </button>
 
             <a href="/" class="dp-btn-action secondary">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -278,6 +282,60 @@
     </main>
 </div>
 
+<!-- Modal: Help & User Guide -->
+@if (showHelpModal)
+{
+    <div class="dp-modal-backdrop" @onclick="() => showHelpModal = false">
+        <div class="dp-modal dp-modal-lg" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-labelledby="dp-manage-help-title">
+            <div class="dp-modal-header">
+                <div>
+                    <h4 id="dp-manage-help-title" class="dp-modal-title">Library Studio — Help &amp; User Guide</h4>
+                    <span class="dp-modal-subtitle">Managing DocuPack collections, documents, and portable archives</span>
+                </div>
+                <button class="dp-clear-btn" @onclick="() => showHelpModal = false" title="Close (Esc)">✕</button>
+            </div>
+            <div class="dp-modal-body dp-help-body">
+                <section class="dp-help-section">
+                    <h5>1. Creating &amp; Configuring Libraries</h5>
+                    <ul>
+                        <li>Click <strong>＋ New Library</strong> in the top bar to create an isolated collection. The <strong>Pack Identifier (Slug)</strong> uses lowercase letters, numbers, and dashes only and becomes the folder name.</li>
+                        <li>Use <strong>✏️ Edit Config</strong> on the active collection to update its <strong>Display Name</strong>, <strong>Description</strong>, <strong>System Persona &amp; Grounding Prompt</strong>, and <strong>Sample Queries</strong> stored in <code>pack.json</code>.</li>
+                    </ul>
+                </section>
+
+                <section class="dp-help-section">
+                    <h5>2. Uploading &amp; Indexing Documents</h5>
+                    <ul>
+                        <li>Drag and drop files into the upload box (or click <strong>Browse Local Files</strong>). Accepted formats are <code>.pdf</code>, <code>.docx</code>, <code>.doc</code>, and <code>.txt</code> (up to <strong>250 MB</strong> per file, 20 files per batch).</li>
+                        <li>Uploaded files are extracted, embedded, and vectorized locally into the active pack automatically.</li>
+                        <li>Check the <strong>CHUNKS</strong> column in the table: if a scanned PDF shows <code>0</code> chunks, it likely lacks a selectable text layer.</li>
+                    </ul>
+                </section>
+
+                <section class="dp-help-section">
+                    <h5>3. Importing &amp; Exporting <code>.docupack</code> Archives</h5>
+                    <ul>
+                        <li><strong>📦 Export .docupack</strong> downloads the active library (documents, vectors, full-text indexes, and configuration) as a single portable bundle.</li>
+                        <li><strong>Import .docupack</strong> mounts a pre-indexed <code>.docupack</code> or <code>.zip</code> archive (up to <strong>1 GB</strong>) so it is immediately searchable offline.</li>
+                    </ul>
+                </section>
+
+                <section class="dp-help-section">
+                    <h5>4. Searching, Viewing &amp; Deleting</h5>
+                    <ul>
+                        <li>Use the filter bar above the document table to narrow down files by name, or click <strong>Refresh</strong> to reload counts.</li>
+                        <li>Click <strong>↗ Open</strong> to view the original file in a new browser tab.</li>
+                        <li>The <strong>🗑️</strong> button on a row permanently deletes that file and purges its vectors. <strong>🗑️ Delete Library</strong> permanently removes the entire selected collection and cannot be undone.</li>
+                    </ul>
+                </section>
+            </div>
+            <div class="dp-modal-footer">
+                <button class="dp-btn-primary" @onclick="() => showHelpModal = false">Got it</button>
+            </div>
+        </div>
+    </div>
+}
+
 <!-- Modal: Edit Library Manifest -->
 @if (showEditModal)
 {
@@ -438,6 +496,7 @@
         font-family: var(--dp-font);
         display: flex;
         flex-direction: column;
+        outline: none;
     }
 
     /* Top App Header */
@@ -1003,6 +1062,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
+        padding: 1.5rem;
         z-index: 100;
     }
 
@@ -1012,7 +1072,15 @@
         border-radius: 16px;
         width: 100%;
         max-width: 560px;
+        max-height: 85vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
         box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    .dp-modal-lg {
+        max-width: 660px;
     }
 
     .dp-modal-header {
@@ -1039,6 +1107,39 @@
         display: flex;
         flex-direction: column;
         gap: 14px;
+        overflow-y: auto;
+    }
+
+    .dp-help-body {
+        font-size: 0.9rem;
+        line-height: 1.6;
+        color: #e5e7eb;
+    }
+
+    .dp-help-section h5 {
+        margin: 0 0 0.4rem 0;
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: #93c5fd;
+    }
+
+    .dp-help-section ul {
+        margin: 0;
+        padding-left: 1.3rem;
+    }
+
+    .dp-help-section li {
+        margin-bottom: 0.35rem;
+    }
+
+    .dp-help-section code {
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.85em;
+        background: rgba(31, 41, 55, 0.95);
+        border: 1px solid #374151;
+        padding: 1px 5px;
+        border-radius: 4px;
+        color: #93c5fd;
     }
 
     .dp-modal-footer {
@@ -1116,6 +1217,7 @@
     private bool showCreateModal = false;
     private bool showImportModal = false;
     private bool showEditModal = false;
+    private bool showHelpModal = false;
     private string statusMessage = "";
     private bool isError = false;
 
@@ -1141,6 +1243,14 @@
         catch { }
 
         await LoadPacks();
+    }
+
+    private void HandleGlobalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && showHelpModal)
+        {
+            showHelpModal = false;
+        }
     }
 
     private async Task LoadPacks()
@@ -1394,6 +1504,6 @@
             return $"{(bytes / 1024f / 1024f / 1024f):N2} GB";
         if (bytes >= 1024 * 1024)
             return $"{(bytes / 1024f / 1024f):N1} MB";
-        return $"{bytes / 1024f:N0} KB";
+        return $"{(bytes / 1024f):N1} KB";
     }
 }

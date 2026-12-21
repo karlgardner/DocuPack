@@ -6,6 +6,7 @@
 @using DocuPack.Engine.Embeddings
 @using DocuPack.Engine.Storage
 @using Microsoft.Extensions.AI
+@using System.Net
 @using System.Text
 @using System.Text.Json
 @using System.Text.RegularExpressions
@@ -18,7 +19,7 @@
 
 <PageTitle>DocuPack - Offline Knowledge Studio</PageTitle>
 
-<div class="dp-workspace">
+<div class="dp-workspace" tabindex="-1" @onkeydown="HandleGlobalKeyDown">
     <!-- Top Bar Navigation -->
     <header class="dp-header">
         <div class="dp-brand">
@@ -74,6 +75,10 @@
                 <span>Local In-Process Engine</span>
             </div>
 
+            <button type="button" class="dp-btn-action secondary" @onclick="() => showHelpModal = true" title="Open Help & User Guide">
+                <span>❓ Help</span>
+            </button>
+
             <a href="/manage" class="dp-btn-action secondary" title="Manage Collections & Documents">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="12" cy="12" r="3"></circle>
@@ -89,7 +94,7 @@
         <aside class="dp-sidebar">
             <div class="dp-sidebar-header">
                 <span class="dp-sidebar-title">Conversations</span>
-                <button class="dp-btn-primary sm" @onclick="StartNewConversation" title="Start a new conversation">
+                <button class="dp-btn-primary sm" @onclick="StartNewConversation" title="Start a new conversation (Alt+N)">
                     ＋ New Chat
                 </button>
             </div>
@@ -163,12 +168,21 @@
                         }
                         else
                         {
+                            bool isCopied = copiedMessageId == msg.Id;
                             <div class="dp-msg assistant">
                                 <div class="dp-msg-header">
-                                    <span class="dp-ai-sparkle">✨</span>
-                                    <span class="dp-msg-role">DocuPack Grounded Synthesis</span>
+                                    <div class="dp-msg-header-left">
+                                        <span class="dp-ai-sparkle">✨</span>
+                                        <span class="dp-msg-role">DocuPack Grounded Synthesis</span>
+                                    </div>
+                                    <button type="button"
+                                            class="dp-copy-btn @(isCopied ? "is-copied" : "")"
+                                            @onclick="() => CopyMessageAsync(msg.Id, msg.Content)"
+                                            title="Copy response to clipboard">
+                                        <span>@(isCopied ? "✓ Copied" : "Copy")</span>
+                                    </button>
                                 </div>
-                                <div class="dp-msg-content">@msg.Content</div>
+                                <div class="dp-msg-content dp-markdown">@((MarkupString)RenderMarkdownToHtml(msg.Content))</div>
 
                                 @if (!string.IsNullOrWhiteSpace(msg.CitationsJson))
                                 {
@@ -214,11 +228,13 @@
                     {
                         <div class="dp-msg assistant streaming">
                             <div class="dp-msg-header">
-                                <span class="dp-ai-sparkle">✨</span>
-                                <span class="dp-msg-role">DocuPack (Streaming...)</span>
+                                <div class="dp-msg-header-left">
+                                    <span class="dp-ai-sparkle">✨</span>
+                                    <span class="dp-msg-role">DocuPack (Streaming...)</span>
+                                </div>
                             </div>
-                            <div class="dp-msg-content">
-                                @streamingText<span class="dp-stream-cursor">▌</span>
+                            <div class="dp-msg-content dp-markdown">
+                                @((MarkupString)RenderMarkdownToHtml(streamingText))<span class="dp-stream-cursor">▌</span>
                             </div>
 
                             @if (liveCitations.Count > 0)
@@ -307,9 +323,10 @@
                     }
 
                     <div class="dp-search-box @(isStreaming ? "is-loading" : "")">
-                        <input type="text"
+                        <input @ref="promptInputRef"
+                               type="text"
                                class="dp-input"
-                               placeholder="Ask anything... (Tip: type @@ to scope one or more documents to compare)"
+                               placeholder="Ask anything... (@@ to scope files • Alt+K focus • Alt+N new chat • Esc stop)"
                                value="@userQuestion"
                                @oninput="OnQuestionInput"
                                @onkeydown="HandleKeyDown"
@@ -322,7 +339,7 @@
 
                         @if (isStreaming)
                         {
-                            <button type="button" class="dp-stop-btn" @onclick="StopGeneration" title="Stop generating response">
+                            <button type="button" class="dp-stop-btn" @onclick="StopGeneration" title="Stop generating response (Esc)">
                                 <span class="dp-stop-square">■</span>
                                 <span>Stop</span>
                             </button>
@@ -347,6 +364,92 @@
             </div>
         </main>
     </div>
+
+    <!-- Help & User Guide Modal -->
+    @if (showHelpModal)
+    {
+        <div class="dp-modal-backdrop" @onclick="() => showHelpModal = false">
+            <div class="dp-modal-dialog" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-labelledby="dp-help-title">
+                <div class="dp-modal-header">
+                    <h2 id="dp-help-title">DocuPack Workspace — Help &amp; User Guide</h2>
+                    <button type="button" class="dp-modal-close" @onclick="() => showHelpModal = false" title="Close (Esc)">✕</button>
+                </div>
+
+                <div class="dp-modal-body">
+                    <section class="dp-help-section">
+                        <h3>1. Quick Start</h3>
+                        <ul>
+                            <li>Choose a <strong>Library Pack</strong> from the top bar. Locked packs (🔒) require a valid license.</li>
+                            <li>Type any question in the bottom prompt bar and press <strong>Enter</strong> (or click <strong>Ask</strong>).</li>
+                            <li>Answers are generated locally in-process and grounded strictly in your indexed documents, with clickable <strong>Citations</strong> underneath each response.</li>
+                        </ul>
+                    </section>
+
+                    <section class="dp-help-section">
+                        <h3>2. Target Specific Documents with <code>@@</code></h3>
+                        <ul>
+                            <li>Type <code>@@</code> in the prompt bar to open the indexed file list, then filter by typing part of the filename.</li>
+                            <li>Use <strong>Arrow Up / Down</strong> and press <strong>Enter</strong> or <strong>Tab</strong> (or click) to insert a quoted mention like <code>@@"Document.pdf"</code>.</li>
+                            <li><strong>Multi-File Compare:</strong> Mention two or more documents in one prompt (for example, <code>@@"Recipe A.docx" @@"Recipe B.docx" compare sugar and yeast</code>) to retrieve excerpts from each side-by-side.</li>
+                            <li><strong>Scope Pills:</strong> A <span class="dp-help-badge-ok">green pill</span> confirms the document matched the active pack index. An <span class="dp-help-badge-warn">amber pill</span> means it wasn't found and will fall back to a general pack search. Click <code>✕</code> on a pill to remove it before sending.</li>
+                        </ul>
+                    </section>
+
+                    <section class="dp-help-section">
+                        <h3>3. Conversations, Stop &amp; Copy</h3>
+                        <ul>
+                            <li>Use <strong>＋ New Chat</strong> in the left sidebar to start a fresh thread; past sessions are saved locally per pack.</li>
+                            <li>Click <strong>■ Stop</strong> while streaming to halt generation immediately and keep the partial response.</li>
+                            <li>Click <strong>Copy</strong> on any assistant message to copy its full text (Markdown) to your clipboard.</li>
+                        </ul>
+                    </section>
+
+                    <section class="dp-help-section">
+                        <h3>4. Keyboard Shortcuts</h3>
+                        <table class="dp-help-table">
+                            <thead>
+                                <tr>
+                                    <th>Shortcut</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><kbd>Alt</kbd> + <kbd>K</kbd></td>
+                                    <td>Focus the query input box</td>
+                                </tr>
+                                <tr>
+                                    <td><kbd>Alt</kbd> + <kbd>N</kbd></td>
+                                    <td>Start a new conversation</td>
+                                </tr>
+                                <tr>
+                                    <td><kbd>Esc</kbd></td>
+                                    <td>Close Help, dismiss the <code>@@</code> menu, or stop streaming</td>
+                                </tr>
+                                <tr>
+                                    <td><kbd>↑</kbd> / <kbd>↓</kbd> / <kbd>Tab</kbd></td>
+                                    <td>Navigate and select files in the <code>@@</code> dropdown</td>
+                                </tr>
+                                <tr>
+                                    <td><kbd>Enter</kbd></td>
+                                    <td>Submit your question (or insert the highlighted <code>@@</code> file)</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </section>
+
+                    <section class="dp-help-section">
+                        <h3>5. Need to Add or Remove Files?</h3>
+                        <p>Click <strong>Manage Library</strong> in the top-right corner to upload new documents, inspect chunk counts, or remove files from your pack index.</p>
+                    </section>
+                </div>
+
+                <div class="dp-modal-footer">
+                    <button type="button" class="dp-submit-btn" @onclick="() => showHelpModal = false">Got it</button>
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 <style>
@@ -385,6 +488,7 @@
         font-family: var(--dp-font);
         display: flex;
         flex-direction: column;
+        outline: none;
     }
 
     .dp-header {
@@ -432,7 +536,7 @@
     .dp-header-actions {
         display: flex;
         align-items: center;
-        gap: 1.25rem;
+        gap: 1rem;
     }
 
     .dp-license-pill {
@@ -628,7 +732,7 @@
         padding: 2rem 1rem;
     }
 
-    /* Main Scroll Viewport: spans 100% remaining width so scrollbar is at monitor edge */
+    /* Main Scroll Viewport */
     .dp-main {
         flex: 1;
         height: 100%;
@@ -639,7 +743,6 @@
         padding: 0;
     }
 
-    /* Inner Column: centers text at 950px without pulling the scrollbar inwards */
     .dp-main-content {
         max-width: 950px;
         width: 100%;
@@ -719,12 +822,42 @@
     .dp-msg-header {
         display: flex;
         align-items: center;
+        justify-content: space-between;
         gap: 8px;
         margin-bottom: 0.75rem;
         color: #60a5fa;
         font-weight: 600;
         font-size: 0.9rem;
     }
+
+    .dp-msg-header-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .dp-copy-btn {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text-muted);
+        border-radius: 6px;
+        padding: 3px 10px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+
+        .dp-copy-btn:hover {
+            color: #ffffff;
+            border-color: #60a5fa;
+        }
+
+        .dp-copy-btn.is-copied {
+            color: #34d399;
+            border-color: rgba(16, 185, 129, 0.5);
+            background: rgba(16, 185, 129, 0.12);
+        }
 
     .dp-msg-role {
         font-weight: 600;
@@ -735,11 +868,96 @@
         margin-bottom: 4px;
     }
 
+    .dp-msg-header .dp-msg-role {
+        margin-bottom: 0;
+    }
+
     .dp-msg-content {
         font-size: 1.05rem;
         white-space: pre-wrap;
         color: #f3f4f6;
     }
+
+    /* Offline Markdown Formatting */
+    .dp-markdown {
+        white-space: normal;
+        line-height: 1.65;
+    }
+
+        .dp-markdown p {
+            margin: 0 0 0.75rem 0;
+        }
+
+            .dp-markdown p:last-child {
+                margin-bottom: 0;
+            }
+
+        .dp-markdown h1,
+        .dp-markdown h2,
+        .dp-markdown h3 {
+            color: #ffffff;
+            font-weight: 700;
+            margin: 1rem 0 0.45rem 0;
+            line-height: 1.3;
+        }
+
+        .dp-markdown h1 {
+            font-size: 1.35rem;
+        }
+
+        .dp-markdown h2 {
+            font-size: 1.18rem;
+        }
+
+        .dp-markdown h3 {
+            font-size: 1.05rem;
+            color: #93c5fd;
+        }
+
+        .dp-markdown ul,
+        .dp-markdown ol {
+            margin: 0.4rem 0 0.85rem 1.4rem;
+            padding: 0;
+        }
+
+        .dp-markdown li {
+            margin-bottom: 0.3rem;
+        }
+
+        .dp-markdown blockquote {
+            margin: 0.6rem 0;
+            padding: 0.4rem 0.9rem;
+            border-left: 3px solid #3b82f6;
+            background: rgba(59, 130, 246, 0.08);
+            color: #d1d5db;
+            border-radius: 0 6px 6px 0;
+        }
+
+        .dp-markdown code {
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 0.9em;
+            background: rgba(31, 41, 55, 0.95);
+            border: 1px solid #374151;
+            padding: 1px 5px;
+            border-radius: 4px;
+            color: #93c5fd;
+        }
+
+        .dp-markdown pre {
+            background: #0b0f19;
+            border: 1px solid #374151;
+            border-radius: 8px;
+            padding: 0.85rem 1rem;
+            overflow-x: auto;
+            margin: 0.65rem 0;
+        }
+
+            .dp-markdown pre code {
+                background: transparent;
+                border: none;
+                padding: 0;
+                color: #e5e7eb;
+            }
 
     /* Targeted Document Scope Chips */
     .dp-scope-chip-row,
@@ -1086,13 +1304,160 @@
         flex: 1;
         font-size: 0.88rem;
     }
+
+    /* Help & User Guide Modal */
+    .dp-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        z-index: 200;
+    }
+
+    .dp-modal-dialog {
+        width: 100%;
+        max-width: 680px;
+        max-height: 85vh;
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 16px;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .dp-modal-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 1.15rem 1.5rem;
+        border-bottom: 1px solid var(--dp-surface-border);
+    }
+
+        .dp-modal-header h2 {
+            margin: 0;
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: #ffffff;
+        }
+
+    .dp-modal-close {
+        background: none;
+        border: none;
+        color: var(--dp-text-muted);
+        font-size: 1.1rem;
+        cursor: pointer;
+        padding: 4px 8px;
+        border-radius: 6px;
+    }
+
+        .dp-modal-close:hover {
+            background: var(--dp-surface-elevated);
+            color: #ffffff;
+        }
+
+    .dp-modal-body {
+        padding: 1.25rem 1.5rem;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem;
+        font-size: 0.92rem;
+        line-height: 1.6;
+        color: #e5e7eb;
+    }
+
+    .dp-help-section h3 {
+        margin: 0 0 0.45rem 0;
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #93c5fd;
+    }
+
+    .dp-help-section ul {
+        margin: 0;
+        padding-left: 1.3rem;
+    }
+
+    .dp-help-section li {
+        margin-bottom: 0.35rem;
+    }
+
+    .dp-help-section p {
+        margin: 0;
+    }
+
+    .dp-help-section code {
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.85em;
+        background: rgba(31, 41, 55, 0.95);
+        border: 1px solid #374151;
+        padding: 1px 5px;
+        border-radius: 4px;
+        color: #93c5fd;
+    }
+
+    .dp-help-badge-ok {
+        color: #34d399;
+        font-weight: 600;
+    }
+
+    .dp-help-badge-warn {
+        color: #fbbf24;
+        font-weight: 600;
+    }
+
+    .dp-help-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.86rem;
+    }
+
+        .dp-help-table th,
+        .dp-help-table td {
+            text-align: left;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--dp-surface-border);
+        }
+
+        .dp-help-table th {
+            color: var(--dp-text-muted);
+            font-weight: 600;
+            font-size: 0.78rem;
+            text-transform: uppercase;
+        }
+
+        .dp-help-table kbd {
+            background: var(--dp-surface-elevated);
+            border: 1px solid var(--dp-surface-border);
+            border-radius: 4px;
+            padding: 1px 6px;
+            font-size: 0.8em;
+            color: #f9fafb;
+        }
+
+    .dp-modal-footer {
+        display: flex;
+        justify-content: flex-end;
+        padding: 0.9rem 1.5rem;
+        border-top: 1px solid var(--dp-surface-border);
+    }
 </style>
 
 @code {
+    private ElementReference promptInputRef;
     private List<PackSummary> availablePacks = [];
     private string selectedPackId = "";
     private PackSummary? activePack;
     private AppLicenseStatus? licenseInfo;
+
+    // Help Modal State
+    private bool showHelpModal = false;
 
     // Multi-turn and Session State
     private List<ConversationSession> sessions = [];
@@ -1106,6 +1471,7 @@
     private string streamingText = "";
     private List<SourceCitation> liveCitations = [];
     private CancellationTokenSource? generationCts;
+    private string? copiedMessageId;
 
     // @ Mention Autocomplete State
     private List<string> packFileNames = [];
@@ -1135,6 +1501,55 @@
                 activePack = availablePacks[0];
                 await LoadSessionsForPack(selectedPackId);
                 await LoadPackFileNamesAsync(selectedPackId);
+            }
+        }
+        catch { }
+    }
+
+    private async Task HandleGlobalKeyDown(KeyboardEventArgs e)
+    {
+        if (e.AltKey && e.Key.Equals("k", StringComparison.OrdinalIgnoreCase))
+        {
+            try { await promptInputRef.FocusAsync(); } catch { }
+            return;
+        }
+
+        if (e.AltKey && e.Key.Equals("n", StringComparison.OrdinalIgnoreCase))
+        {
+            StartNewConversation();
+            return;
+        }
+
+        if (e.Key == "Escape")
+        {
+            if (showHelpModal)
+            {
+                showHelpModal = false;
+            }
+            else if (showMentionDropdown)
+            {
+                CloseMentionDropdown();
+            }
+            else if (isStreaming)
+            {
+                StopGeneration();
+            }
+        }
+    }
+
+    private async Task CopyMessageAsync(string messageId, string content)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", content);
+            copiedMessageId = messageId;
+            StateHasChanged();
+
+            await Task.Delay(1800);
+            if (copiedMessageId == messageId)
+            {
+                copiedMessageId = null;
+                StateHasChanged();
             }
         }
         catch { }
@@ -1178,14 +1593,12 @@
 
         string afterAt = userQuestion[(atIndex + 1)..];
 
-        // If already quoted/closed, close dropdown
         if (afterAt.StartsWith("\"") || afterAt.StartsWith("'"))
         {
             CloseMentionDropdown();
             return;
         }
 
-        // Only trigger when '@' is at the start of input or preceded by whitespace
         if (atIndex > 0 && !char.IsWhiteSpace(userQuestion[atIndex - 1]))
         {
             CloseMentionDropdown();
@@ -1376,7 +1789,6 @@
 
     private async Task SubmitQuestion()
     {
-        // 1. Re-entrancy guard: block duplicate clicks and key presses immediately
         if (isSubmitting || isStreaming) return;
         if (string.IsNullOrWhiteSpace(userQuestion) || activePack is null || !activePack.IsLicensed) return;
 
@@ -1384,9 +1796,8 @@
         CloseMentionDropdown();
 
         string question = userQuestion.Trim();
-        userQuestion = string.Empty; // Clear text box immediately
+        userQuestion = string.Empty;
 
-        // 2. Push user message directly into UI state
         var tempUserMsg = new ConversationMessage(
             Id: Guid.NewGuid().ToString("N"),
             SessionId: activeSessionId,
@@ -1405,7 +1816,6 @@
         generationCts = new CancellationTokenSource();
         var ct = generationCts.Token;
 
-        // 3. Immediately yield control to SignalR to render the user message & lock inputs
         StateHasChanged();
         await Task.Yield();
 
@@ -1417,7 +1827,6 @@
             var pack = PackManager.GetPack(activePack.Id);
             if (pack is null) return;
 
-            // Ensure session exists in the database
             if (!sessions.Any(s => s.Id == activeSessionId))
             {
                 string title = question.Length > 36 ? $"{question[..33]}..." : question;
@@ -1426,10 +1835,8 @@
                 sessions.Insert(0, session);
             }
 
-            // Persist user message to SQLite
             await ConversationStore.AppendMessageAsync(tempUserMsg);
 
-            // 4. Check for one or more @"quoted_file" mentions
             var (targetFiles, effectiveQuestion) = ExtractQuotedFileMentions(question);
 
             var queryEmbeddings = await Embedder.GenerateAsync([effectiveQuestion]);
@@ -1449,7 +1856,6 @@
                     combinedMatches.AddRange(fileMatches);
                 }
 
-                // If none of the named documents were found, fallback to general hybrid search
                 if (combinedMatches.Count == 0)
                 {
                     var fallback = await pack.VectorStore.HybridSearchAsync(
@@ -1489,7 +1895,6 @@
 
                 citations.Add(new SourceCitation(title, file, ext, locIndex, locLabel, match.Text, match.Similarity, actionUrl));
 
-                // Context is clearly labeled with document metadata
                 contextBuilder.AppendLine($"""
                 --- BEGIN DOCUMENT: "{file}" ({title}) | {locLabel} ---
                 {match.Text}
@@ -1501,7 +1906,6 @@
             liveCitations = citations;
             StateHasChanged();
 
-            // 5. System Prompt: Direct Phi-3.5 never to emit file-access refusals
             string systemDirective;
             if (targetFiles.Count == 0)
             {
@@ -1542,7 +1946,6 @@
                 """)
             };
 
-            // Inject previous turns from this conversation session (sliding window: last 6 turns)
             var recentTurns = currentMessages.TakeLast(6);
             foreach (var turn in recentTurns)
             {
@@ -1551,7 +1954,6 @@
                     turn.Content));
             }
 
-            // 6. Real-Time Token Streaming directly in process with cancellation support
             var chatOptions = new ChatOptions { MaxOutputTokens = 1024, Temperature = 0.3f };
             var stream = ChatClient.GetStreamingResponseAsync(chatHistory, chatOptions, ct);
 
@@ -1562,7 +1964,6 @@
                 if (string.IsNullOrEmpty(update.Text))
                     continue;
 
-                // Stop if Phi-3.5 emits an EOS or role marker
                 if (update.Text.Contains("<|end|>") ||
                     update.Text.Contains("<|endoftext|>") ||
                     update.Text.Contains("<|user|>"))
@@ -1570,7 +1971,6 @@
                     break;
                 }
 
-                // Prevent runaway newline loops once text generation has begun
                 if (string.IsNullOrWhiteSpace(update.Text))
                 {
                     if (streamingText.Length > 0)
@@ -1612,7 +2012,6 @@
                 streamingText = streamingText.TrimEnd();
             }
 
-            // Save completed or stopped assistant response to DB
             if (!string.IsNullOrWhiteSpace(streamingText))
             {
                 string citationsJson = JsonSerializer.Serialize(citations);
@@ -1636,6 +2035,110 @@
             liveCitations = [];
             StateHasChanged();
         }
+    }
+
+    // Lightweight, HTML-safe offline Markdown renderer
+    private static string RenderMarkdownToHtml(string? markdown)
+    {
+        if (string.IsNullOrEmpty(markdown)) return string.Empty;
+
+        var lines = markdown.Replace("\r\n", "\n").Split('\n');
+        var sb = new StringBuilder();
+        bool inCodeBlock = false;
+        bool inUl = false;
+        bool inOl = false;
+
+        void CloseLists()
+        {
+            if (inUl) { sb.Append("</ul>"); inUl = false; }
+            if (inOl) { sb.Append("</ol>"); inOl = false; }
+        }
+
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+
+            if (trimmed.StartsWith("```"))
+            {
+                CloseLists();
+                if (!inCodeBlock)
+                {
+                    sb.Append("<pre><code>");
+                    inCodeBlock = true;
+                }
+                else
+                {
+                    sb.Append("</code></pre>");
+                    inCodeBlock = false;
+                }
+                continue;
+            }
+
+            if (inCodeBlock)
+            {
+                sb.AppendLine(WebUtility.HtmlEncode(rawLine));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                CloseLists();
+                continue;
+            }
+
+            if (trimmed.StartsWith("### "))
+            {
+                CloseLists();
+                sb.Append($"<h3>{FormatInlineMarkdown(trimmed[4..])}</h3>");
+            }
+            else if (trimmed.StartsWith("## "))
+            {
+                CloseLists();
+                sb.Append($"<h2>{FormatInlineMarkdown(trimmed[3..])}</h2>");
+            }
+            else if (trimmed.StartsWith("# "))
+            {
+                CloseLists();
+                sb.Append($"<h1>{FormatInlineMarkdown(trimmed[2..])}</h1>");
+            }
+            else if (trimmed.StartsWith("> "))
+            {
+                CloseLists();
+                sb.Append($"<blockquote>{FormatInlineMarkdown(trimmed[2..])}</blockquote>");
+            }
+            else if (trimmed.StartsWith("- ") || trimmed.StartsWith("* "))
+            {
+                if (inOl) { sb.Append("</ol>"); inOl = false; }
+                if (!inUl) { sb.Append("<ul>"); inUl = true; }
+                sb.Append($"<li>{FormatInlineMarkdown(trimmed[2..])}</li>");
+            }
+            else if (Regex.IsMatch(trimmed, @"^\d+\.\s+"))
+            {
+                if (inUl) { sb.Append("</ul>"); inUl = false; }
+                if (!inOl) { sb.Append("<ol>"); inOl = true; }
+                var content = Regex.Replace(trimmed, @"^\d+\.\s+", "");
+                sb.Append($"<li>{FormatInlineMarkdown(content)}</li>");
+            }
+            else
+            {
+                CloseLists();
+                sb.Append($"<p>{FormatInlineMarkdown(trimmed)}</p>");
+            }
+        }
+
+        CloseLists();
+        if (inCodeBlock) sb.Append("</code></pre>");
+
+        return sb.ToString();
+    }
+
+    private static string FormatInlineMarkdown(string text)
+    {
+        var encoded = WebUtility.HtmlEncode(text);
+        encoded = Regex.Replace(encoded, @"`([^`]+)`", "<code>$1</code>");
+        encoded = Regex.Replace(encoded, @"\*\*([^*]+)\*\*", "<strong>$1</strong>");
+        encoded = Regex.Replace(encoded, @"(?<!\*)\*([^*]+)\*(?!\*)", "<em>$1</em>");
+        return encoded;
     }
 
     private static List<SourceCitation> ParseCitations(string json)
