@@ -1,0 +1,1242 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using DocuPack.Web.Models
+@using DocuPack.Core.Models
+@using DocuPack.Engine.Management
+@using DocuPack.Engine.Embeddings
+@using DocuPack.Engine.Storage
+@using Microsoft.Extensions.AI
+@using System.Text
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@inject KnowledgePackManager PackManager
+@inject OnnxEmbeddingGenerator Embedder
+@inject IChatClient ChatClient
+@inject SqliteConversationStore ConversationStore
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>DocuPack - Offline Knowledge Studio</PageTitle>
+
+<div class="dp-workspace">
+    <!-- Top Bar Navigation -->
+    <header class="dp-header">
+        <div class="dp-brand">
+            <div class="dp-logo-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                    <line x1="12" y1="6" x2="16" y2="6"></line>
+                    <line x1="12" y1="10" x2="16" y2="10"></line>
+                </svg>
+            </div>
+            <div>
+                <span class="dp-title">DocuPack</span>
+                <span class="dp-version">v1.0 &bull; Offline AI</span>
+            </div>
+        </div>
+
+        <div class="dp-header-actions">
+            @if (licenseInfo != null)
+            {
+                <div class="dp-license-pill @(licenseInfo.IsProOrCommercial ? "is-pro" : "")"
+                     title="@($"{licenseInfo.Edition} License: {licenseInfo.Licensee} ({licenseInfo.Email})")">
+                    <span class="dp-license-icon">@(licenseInfo.IsProOrCommercial ? "⭐" : "🛡️")</span>
+                    <span class="dp-license-text">@licenseInfo.Edition</span>
+
+                    @if (!string.IsNullOrWhiteSpace(licenseInfo.Licensee) && licenseInfo.Licensee != "Unregistered")
+                    {
+                        <span class="dp-license-divider">&bull;</span>
+                        <span class="dp-license-name">@licenseInfo.Licensee</span>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(licenseInfo.Email))
+                    {
+                        <span class="dp-license-email">&lt;@licenseInfo.Email&gt;</span>
+                    }
+                </div>
+            }
+
+            <div class="dp-pack-selector-wrap">
+                <label class="dp-label-micro">LIBRARY PACK</label>
+                <select class="dp-select" @bind="selectedPackId" @bind:after="OnPackSelected">
+                    @foreach (var pack in availablePacks)
+                    {
+                        <option value="@pack.Id">
+                            @(pack.IsLicensed ? "🟢" : "🔒") @pack.DisplayName
+                        </option>
+                    }
+                </select>
+            </div>
+
+            <div class="dp-status-pill">
+                <span class="dp-dot-pulse"></span>
+                <span>Local In-Process Engine</span>
+            </div>
+
+            <a href="/manage" class="dp-btn-action secondary" title="Manage Collections & Documents">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                </svg>
+                <span>Manage Library</span>
+            </a>
+        </div>
+    </header>
+
+    <div class="dp-body-layout">
+        <!-- Sidebar: Conversation History -->
+        <aside class="dp-sidebar">
+            <div class="dp-sidebar-header">
+                <span class="dp-sidebar-title">Conversations</span>
+                <button class="dp-btn-primary sm" @onclick="StartNewConversation" title="Start a new conversation">
+                    ＋ New Chat
+                </button>
+            </div>
+
+            <div class="dp-session-list">
+                @if (sessions.Count == 0)
+                {
+                    <div class="dp-sidebar-empty">No conversations saved for this pack yet.</div>
+                }
+                else
+                {
+                    @foreach (var session in sessions)
+                    {
+                        <div class="dp-session-item @(activeSessionId == session.Id ? "is-active" : "")" @onclick="() => SelectSession(session.Id)">
+                            <div class="dp-session-info">
+                                <span class="dp-session-title">@session.Title</span>
+                                <span class="dp-session-time">@session.UpdatedAtUtc.ToLocalTime().ToString("MMM dd, h:mm tt")</span>
+                            </div>
+                            <button class="dp-session-delete" @onclick="() => DeleteSession(session.Id)" @onclick:stopPropagation="true" title="Delete conversation">
+                                🗑️
+                            </button>
+                        </div>
+                    }
+                }
+            </div>
+        </aside>
+
+        <!-- Main Workspace Scroll Viewport -->
+        <main class="dp-main">
+            <div class="dp-main-content">
+                @if (activePack != null)
+                {
+                    <div class="dp-persona-banner">
+                        <div class="dp-persona-tag">Active Collection</div>
+                        <h1 class="dp-persona-title">@activePack.DisplayName</h1>
+                        <p class="dp-persona-desc">@activePack.Description</p>
+                        @if (!activePack.IsLicensed)
+                        {
+                            <div class="dp-badge-locked">
+                                🔒 Pack Locked: @activePack.LicenseStatus
+                            </div>
+                        }
+                    </div>
+                }
+
+                <!-- Multi-Turn Conversation Thread -->
+                <div class="dp-chat-thread">
+                    @foreach (var msg in currentMessages)
+                    {
+                        if (msg.Role.Equals("user", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <div class="dp-msg user">
+                                <div class="dp-msg-role">You</div>
+                                <div class="dp-msg-content">@msg.Content</div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="dp-msg assistant">
+                                <div class="dp-msg-header">
+                                    <span class="dp-ai-sparkle">✨</span>
+                                    <span class="dp-msg-role">DocuPack Grounded Synthesis</span>
+                                </div>
+                                <div class="dp-msg-content">@msg.Content</div>
+
+                                @if (!string.IsNullOrWhiteSpace(msg.CitationsJson))
+                                {
+                                    var citations = ParseCitations(msg.CitationsJson);
+                                    if (citations.Count > 0)
+                                    {
+                                        <div class="dp-sources-section">
+                                            <div class="dp-sources-header">
+                                                <h4>Authoritative Citations &amp; References</h4>
+                                            </div>
+                                            <div class="dp-sources-grid">
+                                                @foreach (var cite in citations)
+                                                {
+                                                    <div class="dp-citation-card">
+                                                        <div class="dp-card-top">
+                                                            <span class="dp-file-tag @cite.FileExtension.TrimStart('.').ToLowerInvariant()">
+                                                                @cite.FileExtension.ToUpper().TrimStart('.')
+                                                            </span>
+                                                            <span class="dp-match-pill @GetMatchClass(cite.RelevanceScore)">
+                                                                @((cite.RelevanceScore * 100).ToString("N0"))% Match
+                                                            </span>
+                                                        </div>
+                                                        <h5 class="dp-card-title">@cite.BookTitle</h5>
+                                                        <div class="dp-card-location">📍 @cite.LocationLabel</div>
+                                                        <blockquote class="dp-card-quote">"@cite.Excerpt"</blockquote>
+                                                        <div class="dp-card-actions">
+                                                            <a href="@cite.ActionUrl" target="_blank" class="dp-btn-action sm">
+                                                                Jump to @cite.LocationLabel
+                                                            </a>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                }
+                            </div>
+                        }
+                    }
+
+                    <!-- Active Streaming Assistant Bubble -->
+                    @if (isStreaming)
+                    {
+                        <div class="dp-msg assistant streaming">
+                            <div class="dp-msg-header">
+                                <span class="dp-ai-sparkle">✨</span>
+                                <span class="dp-msg-role">DocuPack (Streaming...)</span>
+                            </div>
+                            <div class="dp-msg-content">
+                                @streamingText<span class="dp-stream-cursor">▌</span>
+                            </div>
+
+                            @if (liveCitations.Count > 0)
+                            {
+                                <div class="dp-sources-section">
+                                    <div class="dp-sources-header">
+                                        <h4>Authoritative Citations &amp; References</h4>
+                                    </div>
+                                    <div class="dp-sources-grid">
+                                        @foreach (var cite in liveCitations)
+                                        {
+                                            <div class="dp-citation-card">
+                                                <div class="dp-card-top">
+                                                    <span class="dp-file-tag @cite.FileExtension.TrimStart('.').ToLowerInvariant()">
+                                                        @cite.FileExtension.ToUpper().TrimStart('.')
+                                                    </span>
+                                                    <span class="dp-match-pill @GetMatchClass(cite.RelevanceScore)">
+                                                        @((cite.RelevanceScore * 100).ToString("N0"))% Match
+                                                    </span>
+                                                </div>
+                                                <h5 class="dp-card-title">@cite.BookTitle</h5>
+                                                <div class="dp-card-location">📍 @cite.LocationLabel</div>
+                                                <blockquote class="dp-card-quote">"@cite.Excerpt"</blockquote>
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <!-- Suggested Queries when chat is fresh -->
+                @if (currentMessages.Count == 0 && !isStreaming && activePack?.SampleQueries?.Count > 0)
+                {
+                    <div class="dp-starters-section">
+                        <div class="dp-starters-header">Suggested Inquiries</div>
+                        <div class="dp-starters-grid">
+                            @foreach (var sample in activePack.SampleQueries)
+                            {
+                                <button class="dp-starter-card" @onclick="() => RunSampleQuery(sample)">
+                                    <span class="dp-starter-icon">💡</span>
+                                    <span class="dp-starter-text">@sample</span>
+                                    <span class="dp-starter-arrow">→</span>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Bottom Query Input -->
+                <div class="dp-search-container">
+                    <div class="dp-search-box @(isStreaming ? "is-loading" : "")">
+                        <input type="text"
+                               class="dp-input"
+                               placeholder="Ask anything across this library... (Tip: use @@&quot;filename.docx&quot; to target a specific document)"
+                               @bind="userQuestion"
+                               @bind:event="oninput"
+                               @onkeydown="HandleKeyDown"
+                               disabled="@(isSubmitting || isStreaming || !(activePack?.IsLicensed ?? false))" />
+
+                        @if (!string.IsNullOrWhiteSpace(userQuestion) && !isStreaming && !isSubmitting)
+                        {
+                            <button class="dp-clear-btn" @onclick="() => userQuestion = string.Empty">✕</button>
+                        }
+
+                        <button class="dp-submit-btn" @onclick="SubmitQuestion" disabled="@(isSubmitting || isStreaming || string.IsNullOrWhiteSpace(userQuestion) || !(activePack?.IsLicensed ?? false))">
+                            @if (isStreaming || isSubmitting)
+                            {
+                                <span class="dp-spinner"></span>
+                                <span>@(isStreaming ? "Streaming..." : "Preparing...")</span>
+                            }
+                            else
+                            {
+                                <span>Ask</span>
+                                <kbd class="dp-kbd">↵</kbd>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+
+<style>
+    :root {
+        --dp-bg: #0b0f19;
+        --dp-surface: #111827;
+        --dp-surface-elevated: #1f2937;
+        --dp-surface-border: #374151;
+        --dp-primary: #3b82f6;
+        --dp-primary-hover: #2563eb;
+        --dp-accent: #10b981;
+        --dp-text: #f9fafb;
+        --dp-text-muted: #9ca3af;
+        --dp-radius: 12px;
+        --dp-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    html, body {
+        height: 100vh;
+        max-height: 100vh;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+    }
+
+    .dp-workspace {
+        height: 100vh;
+        max-height: 100vh;
+        overflow: hidden;
+        background-color: var(--dp-bg);
+        color: var(--dp-text);
+        font-family: var(--dp-font);
+        display: flex;
+        flex-direction: column;
+    }
+
+    .dp-header {
+        height: 64px;
+        flex-shrink: 0;
+        background: rgba(17, 24, 39, 0.85);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--dp-surface-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 2rem;
+        z-index: 50;
+    }
+
+    .dp-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .dp-logo-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #3b82f6, #10b981);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+    }
+
+    .dp-title {
+        font-weight: 700;
+        font-size: 1.15rem;
+        display: block;
+    }
+
+    .dp-version {
+        font-size: 0.72rem;
+        color: var(--dp-text-muted);
+        text-transform: uppercase;
+    }
+
+    .dp-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+    }
+
+    .dp-license-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(31, 41, 55, 0.85);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text-muted);
+        font-size: 0.76rem;
+        font-weight: 600;
+        padding: 5px 14px;
+        border-radius: 9999px;
+    }
+
+        .dp-license-pill.is-pro {
+            background: rgba(59, 130, 246, 0.12);
+            border-color: rgba(59, 130, 246, 0.35);
+            color: #93c5fd;
+        }
+
+    .dp-pack-selector-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .dp-label-micro {
+        font-size: 0.65rem;
+        color: var(--dp-text-muted);
+        font-weight: 600;
+    }
+
+    .dp-select {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 0.85rem;
+        outline: none;
+        cursor: pointer;
+    }
+
+    .dp-status-pill {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: rgba(16, 185, 129, 0.1);
+        border: 1px solid rgba(16, 185, 129, 0.25);
+        color: #34d399;
+        font-size: 0.75rem;
+        padding: 6px 12px;
+        border-radius: 9999px;
+    }
+
+    .dp-dot-pulse {
+        width: 7px;
+        height: 7px;
+        background-color: #10b981;
+        border-radius: 50%;
+        box-shadow: 0 0 8px #10b981;
+    }
+
+    .dp-btn-action {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        padding: 6px 12px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-size: 0.8rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        white-space: nowrap;
+    }
+
+        .dp-btn-action:hover:not(:disabled) {
+            background: #374151;
+            border-color: #4b5563;
+            color: #ffffff;
+        }
+
+        .dp-btn-action.sm {
+            padding: 4px 8px;
+            font-size: 0.72rem;
+        }
+
+    /* Layout with Locked Sidebar & Independent Scroll Areas */
+    .dp-body-layout {
+        display: flex;
+        flex: 1;
+        height: calc(100vh - 64px);
+        overflow: hidden;
+    }
+
+    .dp-sidebar {
+        width: 280px;
+        flex-shrink: 0;
+        height: 100%;
+        background: var(--dp-surface);
+        border-right: 1px solid var(--dp-surface-border);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .dp-sidebar-header {
+        padding: 1rem;
+        flex-shrink: 0;
+        border-bottom: 1px solid var(--dp-surface-border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .dp-sidebar-title {
+        font-size: 0.85rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--dp-text-muted);
+    }
+
+    .dp-session-list {
+        flex: 1;
+        overflow-y: auto;
+        padding: 0.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .dp-session-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.15s;
+    }
+
+        .dp-session-item:hover {
+            background: var(--dp-surface-elevated);
+        }
+
+        .dp-session-item.is-active {
+            background: rgba(59, 130, 246, 0.15);
+            border: 1px solid rgba(59, 130, 246, 0.3);
+        }
+
+    .dp-session-info {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        gap: 2px;
+    }
+
+    .dp-session-title {
+        font-size: 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .dp-session-time {
+        font-size: 0.7rem;
+        color: var(--dp-text-muted);
+    }
+
+    .dp-session-delete {
+        background: none;
+        border: none;
+        cursor: pointer;
+        opacity: 0.5;
+        font-size: 0.85rem;
+        padding: 2px 4px;
+    }
+
+        .dp-session-delete:hover {
+            opacity: 1;
+        }
+
+    .dp-sidebar-empty {
+        font-size: 0.8rem;
+        color: var(--dp-text-muted);
+        text-align: center;
+        padding: 2rem 1rem;
+    }
+
+    /* Main Scroll Viewport: spans 100% remaining width so scrollbar is at monitor edge */
+    .dp-main {
+        flex: 1;
+        height: 100%;
+        overflow-y: auto;
+        overflow-x: hidden;
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+    }
+
+    /* Inner Column: centers text at 950px without pulling the scrollbar inwards */
+    .dp-main-content {
+        max-width: 950px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 2rem 2rem 1.5rem 2rem;
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+    }
+
+    .dp-persona-banner {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+
+    .dp-persona-tag {
+        display: inline-block;
+        font-size: 0.7rem;
+        text-transform: uppercase;
+        color: #60a5fa;
+        background: rgba(59, 130, 246, 0.1);
+        padding: 4px 10px;
+        border-radius: 9999px;
+        margin-bottom: 0.5rem;
+    }
+
+    .dp-persona-title {
+        font-size: 2rem;
+        font-weight: 800;
+        margin-bottom: 0.3rem;
+    }
+
+    .dp-persona-desc {
+        color: var(--dp-text-muted);
+        font-size: 0.95rem;
+    }
+
+    .dp-badge-locked {
+        margin-top: 1rem;
+        display: inline-block;
+        background: rgba(239, 68, 68, 0.15);
+        color: #f87171;
+        border: 1px solid rgba(239, 68, 68, 0.3);
+        padding: 6px 14px;
+        border-radius: 8px;
+        font-size: 0.85rem;
+    }
+
+    /* Chat Messages */
+    .dp-chat-thread {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    .dp-msg {
+        border-radius: 12px;
+        padding: 1.25rem 1.5rem;
+        line-height: 1.6;
+    }
+
+        .dp-msg.user {
+            background: var(--dp-surface-elevated);
+            align-self: flex-end;
+            max-width: 80%;
+            border: 1px solid var(--dp-surface-border);
+        }
+
+        .dp-msg.assistant {
+            background: var(--dp-surface);
+            border: 1px solid var(--dp-surface-border);
+            width: 100%;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+        }
+
+    .dp-msg-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 0.75rem;
+        color: #60a5fa;
+        font-weight: 600;
+        font-size: 0.9rem;
+    }
+
+    .dp-msg-role {
+        font-weight: 600;
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--dp-text-muted);
+        margin-bottom: 4px;
+    }
+
+    .dp-msg-content {
+        font-size: 1.05rem;
+        white-space: pre-wrap;
+        color: #f3f4f6;
+    }
+
+    .dp-stream-cursor {
+        display: inline-block;
+        color: #60a5fa;
+        animation: blink 1s infinite;
+        font-weight: bold;
+    }
+
+    @@keyframes blink {
+        0%, 100% {
+            opacity: 1;
+        }
+
+        50% {
+            opacity: 0;
+        }
+    }
+
+    /* Citations in Bubble */
+    .dp-sources-section {
+        margin-top: 1.25rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--dp-surface-border);
+    }
+
+    .dp-sources-header h4 {
+        font-size: 0.9rem;
+        font-weight: 700;
+        margin-bottom: 8px;
+        color: var(--dp-text-muted);
+    }
+
+    .dp-sources-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+        gap: 10px;
+    }
+
+    .dp-citation-card {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 8px;
+        padding: 10px;
+        font-size: 0.82rem;
+    }
+
+    .dp-card-top {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 4px;
+    }
+
+    .dp-file-tag {
+        font-size: 0.65rem;
+        font-weight: 700;
+        padding: 2px 4px;
+        border-radius: 4px;
+        background: #374151;
+    }
+
+    .dp-match-pill {
+        font-size: 0.7rem;
+        font-weight: 600;
+        padding: 2px 6px;
+        border-radius: 9999px;
+    }
+
+    .dp-match-high {
+        background: rgba(16, 185, 129, 0.15);
+        color: #34d399;
+    }
+
+    .dp-match-med {
+        background: rgba(245, 158, 11, 0.15);
+        color: #fbbf24;
+    }
+
+    .dp-match-low {
+        background: rgba(156, 163, 175, 0.15);
+        color: #9ca3af;
+    }
+
+    .dp-card-title {
+        font-weight: 600;
+        margin-bottom: 4px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .dp-card-location {
+        color: #60a5fa;
+        font-size: 0.75rem;
+        margin-bottom: 4px;
+    }
+
+    .dp-card-quote {
+        font-style: italic;
+        color: var(--dp-text-muted);
+        margin: 0 0 6px 0;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    /* Input Bar */
+    .dp-search-container {
+        position: sticky;
+        bottom: 0;
+        background: var(--dp-bg);
+        padding: 1rem 0;
+        margin-top: auto;
+        flex-shrink: 0;
+        z-index: 10;
+    }
+
+    .dp-search-box {
+        display: flex;
+        align-items: center;
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 14px;
+        padding: 6px 8px 6px 16px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    }
+
+        .dp-search-box:focus-within {
+            border-color: var(--dp-primary);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+        }
+
+    .dp-input {
+        flex: 1;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--dp-text);
+        font-size: 1rem;
+    }
+
+    .dp-clear-btn {
+        background: none;
+        border: none;
+        color: var(--dp-text-muted);
+        cursor: pointer;
+        padding: 4px 8px;
+    }
+
+    .dp-submit-btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--dp-primary);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+        .dp-submit-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+    .dp-btn-primary.sm {
+        padding: 4px 8px;
+        font-size: 0.75rem;
+        border-radius: 6px;
+    }
+
+    /* Suggested queries */
+    .dp-starters-section {
+        margin-bottom: 2rem;
+    }
+
+    .dp-starters-header {
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        color: var(--dp-text-muted);
+        margin-bottom: 0.75rem;
+    }
+
+    .dp-starters-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 10px;
+    }
+
+    .dp-starter-card {
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: var(--dp-radius);
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--dp-text);
+        cursor: pointer;
+        text-align: left;
+    }
+
+        .dp-starter-card:hover {
+            background: var(--dp-surface-elevated);
+            transform: translateY(-2px);
+        }
+
+    .dp-starter-text {
+        flex: 1;
+        font-size: 0.88rem;
+    }
+</style>
+
+@code {
+    private List<PackSummary> availablePacks = [];
+    private string selectedPackId = "";
+    private PackSummary? activePack;
+    private AppLicenseStatus? licenseInfo;
+
+    // Multi-turn and Session State
+    private List<ConversationSession> sessions = [];
+    private string activeSessionId = "";
+    private List<ConversationMessage> currentMessages = [];
+
+    // Prompt & Streaming State
+    private string userQuestion = "";
+    private bool isSubmitting = false;
+    private bool isStreaming = false;
+    private string streamingText = "";
+    private List<SourceCitation> liveCitations = [];
+
+    // Strictly requires quotes around the target file name: @"filename" or @'filename'
+    private static readonly Regex QuotedFileMentionRegex = new("@[\"']([^\"']+)[\"']", RegexOptions.Compiled);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { licenseInfo = await Http.GetFromJsonAsync<AppLicenseStatus>("api/knowledge/license"); } catch { }
+
+        try
+        {
+            availablePacks = await Http.GetFromJsonAsync<List<PackSummary>>("api/knowledge/packs") ?? [];
+            if (availablePacks.Count > 0)
+            {
+                selectedPackId = availablePacks[0].Id;
+                activePack = availablePacks[0];
+                await LoadSessionsForPack(selectedPackId);
+            }
+        }
+        catch { }
+    }
+
+    private async Task OnPackSelected()
+    {
+        activePack = availablePacks.FirstOrDefault(p => p.Id == selectedPackId);
+        await LoadSessionsForPack(selectedPackId);
+    }
+
+    private async Task LoadSessionsForPack(string packId)
+    {
+        sessions = await ConversationStore.GetSessionsAsync(packId);
+        if (sessions.Count > 0)
+        {
+            await SelectSession(sessions[0].Id);
+        }
+        else
+        {
+            StartNewConversation();
+        }
+    }
+
+    private void StartNewConversation()
+    {
+        activeSessionId = Guid.NewGuid().ToString("N");
+        currentMessages = [];
+        streamingText = "";
+        liveCitations = [];
+    }
+
+    private async Task SelectSession(string sessionId)
+    {
+        activeSessionId = sessionId;
+        currentMessages = await ConversationStore.GetMessagesAsync(sessionId);
+        streamingText = "";
+        liveCitations = [];
+    }
+
+    private async Task DeleteSession(string sessionId)
+    {
+        await ConversationStore.DeleteSessionAsync(sessionId);
+        sessions = await ConversationStore.GetSessionsAsync(selectedPackId);
+        if (activeSessionId == sessionId)
+        {
+            if (sessions.Count > 0) await SelectSession(sessions[0].Id);
+            else StartNewConversation();
+        }
+    }
+
+    private async Task RunSampleQuery(string sample)
+    {
+        userQuestion = sample;
+        await SubmitQuestion();
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !isSubmitting && !isStreaming && !string.IsNullOrWhiteSpace(userQuestion))
+        {
+            await SubmitQuestion();
+        }
+    }
+
+    private static (string? TargetFile, string CleanedQuestion) ExtractQuotedFileMention(string question)
+    {
+        var match = QuotedFileMentionRegex.Match(question);
+        if (!match.Success)
+        {
+            return (null, question);
+        }
+
+        string targetFile = match.Groups[1].Value.Trim();
+        string cleaned = question.Remove(match.Index, match.Length).Trim();
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            cleaned = "Summarize the key information in this document.";
+        }
+
+        return (targetFile, cleaned);
+    }
+
+    private async Task SubmitQuestion()
+    {
+        // 1. Re-entrancy guard: block duplicate clicks and key presses immediately
+        if (isSubmitting || isStreaming) return;
+        if (string.IsNullOrWhiteSpace(userQuestion) || activePack is null || !activePack.IsLicensed) return;
+
+        isSubmitting = true;
+
+        string question = userQuestion.Trim();
+        userQuestion = string.Empty; // Clear text box immediately
+
+        // 2. Push user message directly into UI state
+        var tempUserMsg = new ConversationMessage(
+            Id: Guid.NewGuid().ToString("N"),
+            SessionId: activeSessionId,
+            Role: "user",
+            Content: question,
+            CitationsJson: null,
+            CreatedAtUtc: DateTime.UtcNow
+        );
+        currentMessages.Add(tempUserMsg);
+
+        isStreaming = true;
+        streamingText = "";
+        liveCitations = [];
+
+        // 3. Immediately yield control to SignalR to render the user message & lock inputs
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            var pack = PackManager.GetPack(activePack.Id);
+            if (pack is null) return;
+
+            // Ensure session exists in the database
+            if (!sessions.Any(s => s.Id == activeSessionId))
+            {
+                string title = question.Length > 36 ? $"{question[..33]}..." : question;
+                var session = new ConversationSession(activeSessionId, activePack.Id, title, DateTime.UtcNow, DateTime.UtcNow);
+                await ConversationStore.CreateSessionAsync(session);
+                sessions.Insert(0, session);
+            }
+
+            // Persist user message to SQLite
+            await ConversationStore.AppendMessageAsync(tempUserMsg);
+
+            // 4. Check for @"quoted_file" mention
+            var (targetFile, effectiveQuestion) = ExtractQuotedFileMention(question);
+
+            var queryEmbeddings = await Embedder.GenerateAsync([effectiveQuestion]);
+            var queryVector = queryEmbeddings.First().Vector;
+
+            IReadOnlyList<SearchResult> matches;
+
+            // If a quoted document is specified, restrict search strictly to that document
+            if (!string.IsNullOrEmpty(targetFile))
+            {
+                matches = await pack.VectorStore.SearchByDocumentFileAsync(
+                    targetFile,
+                    queryVector,
+                    topK: 6);
+
+                // If not found by exact name, fallback to hybrid search across pack
+                if (matches.Count == 0)
+                {
+                    matches = await pack.VectorStore.HybridSearchAsync(
+                        queryVector,
+                        effectiveQuestion,
+                        topK: pack.Manifest.RagSettings.TopK,
+                        minRelevance: pack.Manifest.RagSettings.MinRelevance,
+                        useHybrid: pack.Manifest.RagSettings.UseHybrid);
+                }
+            }
+            else
+            {
+                matches = await pack.VectorStore.HybridSearchAsync(
+                    queryVector,
+                    question,
+                    topK: pack.Manifest.RagSettings.TopK,
+                    minRelevance: pack.Manifest.RagSettings.MinRelevance,
+                    useHybrid: pack.Manifest.RagSettings.UseHybrid);
+            }
+
+            var citations = new List<SourceCitation>();
+            var contextBuilder = new StringBuilder();
+
+            foreach (var match in matches)
+            {
+                var meta = match.Metadata;
+                string title = meta.TryGetValue("title", out var t) ? t?.ToString() ?? "Document" : "Document";
+                string file = meta.TryGetValue("file", out var f) ? f?.ToString() ?? "" : "";
+                string ext = meta.TryGetValue("ext", out var e) ? e?.ToString() ?? ".pdf" : ".pdf";
+                int locIndex = meta.TryGetValue("locationIndex", out var li) && int.TryParse(li?.ToString(), out int val) ? val : 1;
+                string locLabel = meta.TryGetValue("locationLabel", out var ll) ? ll?.ToString() ?? $"Page {locIndex}" : $"Page {locIndex}";
+
+                string actionUrl = ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                    ? $"/api/documents/{pack.Manifest.Id}/{Uri.EscapeDataString(file)}#page={locIndex}"
+                    : $"/api/documents/{pack.Manifest.Id}/{Uri.EscapeDataString(file)}";
+
+                citations.Add(new SourceCitation(title, file, ext, locIndex, locLabel, match.Text, match.Similarity, actionUrl));
+
+                // Context is clearly labeled with document metadata
+                contextBuilder.AppendLine($"""
+                    --- BEGIN DOCUMENT: "{file}" ({title}) | {locLabel} ---
+                    {match.Text}
+                    --- END DOCUMENT ---
+
+                    """);
+            }
+
+            liveCitations = citations;
+            StateHasChanged();
+
+            // 5. System Prompt: Direct Phi-3.5 never to emit file-access refusals
+            string systemDirective = string.IsNullOrEmpty(targetFile)
+                ? pack.Manifest.SystemPrompt
+                : $"""
+                  {pack.Manifest.SystemPrompt}
+
+                  CRITICAL DIRECTIVE:
+                  The user has explicitly scoped this inquiry to document "{targetFile}".
+                  All excerpts provided below under AUTHORITATIVE GROUNDING CONTEXT are the direct contents of this document.
+                  NEVER state that you cannot access files or documents. Answer the question using the provided text directly.
+                  """;
+
+            var chatHistory = new List<ChatMessage>
+            {
+                new(ChatRole.System, $"""
+                    {systemDirective}
+
+                    --- AUTHORITATIVE GROUNDING CONTEXT ---
+                    {contextBuilder}
+                    """)
+            };
+
+            // Inject previous turns from this conversation session (sliding window: last 6 turns)
+            var recentTurns = currentMessages.TakeLast(6);
+            foreach (var turn in recentTurns)
+            {
+                chatHistory.Add(new ChatMessage(
+                    turn.Role.Equals("user", StringComparison.OrdinalIgnoreCase) ? ChatRole.User : ChatRole.Assistant,
+                    turn.Content));
+            }
+
+            // 6. Real-Time Token Streaming directly in process
+            var chatOptions = new ChatOptions { MaxOutputTokens = 1024, Temperature = 0.3f };
+            var stream = ChatClient.GetStreamingResponseAsync(chatHistory, chatOptions);
+
+            int consecutiveBlankCount = 0;
+
+            await foreach (var update in stream)
+            {
+                if (string.IsNullOrEmpty(update.Text))
+                    continue;
+
+                // Stop if Phi-3.5 emits an EOS or role marker
+                if (update.Text.Contains("<|end|>") ||
+                    update.Text.Contains("<|endoftext|>") ||
+                    update.Text.Contains("<|user|>"))
+                {
+                    break;
+                }
+
+                // Prevent runaway newline loops once text generation has begun
+                if (string.IsNullOrWhiteSpace(update.Text))
+                {
+                    if (streamingText.Length > 0)
+                    {
+                        consecutiveBlankCount++;
+                        if (consecutiveBlankCount > 2)
+                        {
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    consecutiveBlankCount = 0;
+                }
+
+                streamingText += update.Text;
+                StateHasChanged();
+            }
+
+            // Trim any trailing blank lines before saving
+            streamingText = streamingText.TrimEnd();
+
+            // 7. Save completed assistant response to DB
+            string citationsJson = JsonSerializer.Serialize(citations);
+            var assistantMsg = new ConversationMessage(
+                Id: Guid.NewGuid().ToString("N"),
+                SessionId: activeSessionId,
+                Role: "assistant",
+                Content: streamingText,
+                CitationsJson: citationsJson,
+                CreatedAtUtc: DateTime.UtcNow
+            );
+            currentMessages.Add(assistantMsg);
+            await ConversationStore.AppendMessageAsync(assistantMsg);
+        }
+        catch (Exception ex)
+        {
+            streamingText = $"Error generating response: {ex.Message}";
+        }
+        finally
+        {
+            isStreaming = false;
+            isSubmitting = false;
+            streamingText = "";
+            liveCitations = [];
+            StateHasChanged();
+        }
+    }
+
+    private static List<SourceCitation> ParseCitations(string json)
+    {
+        try { return JsonSerializer.Deserialize<List<SourceCitation>>(json) ?? []; }
+        catch { return []; }
+    }
+
+    private static string GetMatchClass(float score) => score switch
+    {
+        >= 0.70f => "dp-match-high",
+        >= 0.45f => "dp-match-med",
+        _ => "dp-match-low"
+    };
+}

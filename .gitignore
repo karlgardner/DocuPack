@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+**/Libraries/
+*.db
+*.db-shm
+*.db-wal
+**/Models/
+*.onnx
+*.onnx.data
+*.bin

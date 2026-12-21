@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path=".rclone-exclude.txt" />
+    <File Path="deploy.ps1" />
+    <File Path="sync-repo.ps1" />
+  </Folder>
+  <Project Path="DocuPack.Cli/DocuPack.Cli.csproj" Id="7fc2aee5-ba09-4a0d-9fdf-d3ec8c34b3ed" />
+  <Project Path="DocuPack.Core/DocuPack.Core.csproj" />
+  <Project Path="DocuPack.Engine/DocuPack.Engine.csproj" Id="a16da03f-eabc-4e42-b9a6-6b647e9a3839" />
+  <Project Path="DocuPack.Web/DocuPack.Web.csproj" Id="98eccd43-b81a-426b-8065-ad5b50586b8a" />
+</Solution>

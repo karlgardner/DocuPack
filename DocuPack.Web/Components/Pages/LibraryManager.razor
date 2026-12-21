@@ -1,0 +1,1399 @@
+﻿@page "/manage"
+@rendermode InteractiveServer
+@using DocuPack.Web.Models
+@using DocuPack.Core.Models
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>Manage Libraries - DocuPack</PageTitle>
+
+<div class="dp-workspace">
+    <!-- Top Bar Navigation -->
+    <header class="dp-header">
+        <div class="dp-brand">
+            <a href="/" class="dp-logo-link">
+                <div class="dp-logo-icon">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                    </svg>
+                </div>
+            </a>
+            <div>
+                <span class="dp-title">Library Studio</span>
+                <span class="dp-version">Document &amp; Collection Management</span>
+            </div>
+        </div>
+
+        <div class="dp-header-actions">
+            <!-- License Badge (Edition, Licensee Name, & Email) -->
+            @if (licenseInfo != null)
+            {
+                <div class="dp-license-pill @(licenseInfo.IsProOrCommercial ? "is-pro" : "")"
+                     title="@($"{licenseInfo.Edition} License: {licenseInfo.Licensee} ({licenseInfo.Email})")">
+                    <span class="dp-license-icon">@(licenseInfo.IsProOrCommercial ? "⭐" : "🛡️")</span>
+                    <span class="dp-license-text">@licenseInfo.Edition</span>
+
+                    @if (!string.IsNullOrWhiteSpace(licenseInfo.Licensee) && licenseInfo.Licensee != "Unregistered")
+                    {
+                        <span class="dp-license-divider">&bull;</span>
+                        <span class="dp-license-name">@licenseInfo.Licensee</span>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(licenseInfo.Email))
+                    {
+                        <span class="dp-license-email">&lt;@licenseInfo.Email&gt;</span>
+                    }
+                </div>
+            }
+
+            <a href="/" class="dp-btn-action secondary">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                </svg>
+                <span>Back to Search</span>
+            </a>
+
+            <!-- Import .docupack Button -->
+            <button class="dp-btn-action secondary" @onclick="() => showImportModal = true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span>Import .docupack</span>
+            </button>
+
+            <!-- New Library Button -->
+            <button class="dp-btn-primary" @onclick="() => showCreateModal = true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>New Library</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="dp-main">
+        <!-- Status Notification Banner -->
+        @if (!string.IsNullOrWhiteSpace(statusMessage))
+        {
+            <div class="dp-alert @(isError ? "is-error" : "is-success")">
+                <span>@(isError ? "⚠️" : "✓") @statusMessage</span>
+                <button class="dp-clear-btn" @onclick="() => statusMessage = string.Empty">✕</button>
+            </div>
+        }
+
+        <!-- Top Overview: Pack Info Card & Dropzone Grid -->
+        <div class="dp-grid-overview mb-4">
+            <!-- Active Pack Details Card -->
+            <div class="dp-card dp-pack-details-card">
+                <div class="dp-card-header-clean d-flex justify-content-between align-items-center">
+                    <span class="dp-label-micro">ACTIVE COLLECTION</span>
+
+                    @if (!string.IsNullOrWhiteSpace(selectedPackId))
+                    {
+                        <div class="dp-pack-action-group">
+                            <!-- Edit Manifest Button -->
+                            <button class="dp-btn-action secondary sm" @onclick="OpenEditModal" title="Edit library metadata, system prompt persona, and sample queries">
+                                ✏️ Edit Config
+                            </button>
+
+                            <!-- Export Button -->
+                            <a href="api/management/@selectedPackId/export" class="dp-btn-action secondary sm" title="Export this library as a portable .docupack">
+                                📦 Export .docupack
+                            </a>
+
+                            <!-- Delete Library Button -->
+                            <button class="dp-btn-row-action delete sm" @onclick="DeleteCurrentLibrary" title="Permanently delete this entire library">
+                                🗑️ Delete Library
+                            </button>
+                        </div>
+                    }
+                </div>
+
+                <div class="dp-select-wrap my-3">
+                    <select class="dp-select dp-select-lg" @bind="selectedPackId" @bind:after="LoadDocuments">
+                        @foreach (var pack in availablePacks)
+                        {
+                            <option value="@pack.Id">
+                                @(pack.IsLicensed ? "🟢" : "🔒") @pack.DisplayName (@pack.Id)
+                            </option>
+                        }
+                    </select>
+                </div>
+
+                <div class="dp-stat-row">
+                    <div class="dp-stat-box">
+                        <span class="dp-stat-value">@documents.Count</span>
+                        <span class="dp-stat-label">Total Documents</span>
+                    </div>
+                    <div class="dp-stat-box">
+                        <span class="dp-stat-value">@FormatBytes(documents.Sum(d => d.FileSizeBytes))</span>
+                        <span class="dp-stat-label">Total Storage</span>
+                    </div>
+                    <div class="dp-stat-box">
+                        <span class="dp-stat-value">@documents.Sum(d => d.ChunkCount).ToString("N0")</span>
+                        <span class="dp-stat-label">Vector Chunks</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Drag & Drop Upload Card -->
+            <div class="dp-card dp-dropzone-card @(isUploading ? "is-uploading" : "")">
+                <InputFile OnChange="HandleFileUpload" class="dp-file-input" multiple accept=".pdf,.docx,.doc,.txt" disabled="@isUploading" />
+                <div class="dp-dropzone-inner">
+                    <div class="dp-dropzone-icon">
+                        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="17 8 12 3 7 8"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
+                    </div>
+                    <h5 class="dp-dropzone-title">Drag &amp; Drop Documents Here</h5>
+                    <p class="dp-dropzone-hint">Accepts <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.doc</strong>, and <strong>.txt</strong></p>
+                    <span class="dp-dropzone-browse-btn">Browse Local Files</span>
+
+                    @if (isUploading)
+                    {
+                        <div class="dp-uploading-indicator">
+                            <span class="dp-spinner"></span>
+                            <span>Extracting, embedding, &amp; vectorizing document(s)...</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Document Explorer Card -->
+        <div class="dp-card dp-table-card">
+            <!-- Explorer Toolbar -->
+            <div class="dp-explorer-toolbar">
+                <div class="dp-search-filter">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <input type="text"
+                           class="dp-filter-input"
+                           placeholder="Filter among @documents.Count documents..."
+                           @bind="searchQuery"
+                           @bind:event="oninput" />
+                    @if (!string.IsNullOrWhiteSpace(searchQuery))
+                    {
+                        <button class="dp-clear-btn" @onclick="() => searchQuery = string.Empty">✕</button>
+                    }
+                </div>
+
+                <div class="dp-toolbar-actions">
+                    <span class="dp-count-pill">Showing @PagedDocuments.Count of @FilteredDocuments.Count</span>
+                    <button class="dp-btn-action secondary" @onclick="LoadDocuments" title="Refresh list">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="23 4 23 10 17 10"></polyline>
+                            <polyline points="1 20 1 14 7 14"></polyline>
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                        </svg>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Documents Table -->
+            @if (documents.Count == 0)
+            {
+                <div class="dp-empty-state">
+                    <p class="text-muted">No documents found in this library. Drop files in the upload box above to start.</p>
+                </div>
+            }
+            else if (FilteredDocuments.Count == 0)
+            {
+                <div class="dp-empty-state">
+                    <p class="text-muted">No files matched your filter "<strong>@searchQuery</strong>".</p>
+                </div>
+            }
+            else
+            {
+                <div class="dp-table-container">
+                    <table class="dp-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 80px;">FORMAT</th>
+                                <th>DOCUMENT NAME</th>
+                                <th style="width: 100px;">SIZE</th>
+                                <th style="width: 90px;">CHUNKS</th>
+                                <th style="width: 170px; text-align: right;">ACTIONS</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var doc in PagedDocuments)
+                            {
+                                <tr>
+                                    <td>
+                                        <span class="dp-file-tag @doc.FileExtension.TrimStart('.').ToLowerInvariant()">
+                                            @doc.FileExtension.ToUpper().TrimStart('.')
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <span class="dp-doc-title" title="@doc.FileName">@doc.FileName</span>
+                                    </td>
+                                    <td class="dp-text-dim">
+                                        @FormatBytes(doc.FileSizeBytes)
+                                    </td>
+                                    <td>
+                                        <span class="dp-chunk-badge">@doc.ChunkCount</span>
+                                    </td>
+                                    <td style="text-align: right;">
+                                        <div class="dp-row-actions">
+                                            <a href="@doc.ViewUrl" target="_blank" class="dp-btn-row-action view" title="Open file in browser">
+                                                ↗ Open
+                                            </a>
+                                            <button class="dp-btn-row-action delete" @onclick="() => DeleteDoc(doc.FileName)" title="Delete file &amp; purge vectors">
+                                                🗑️
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Pagination Footer -->
+                @if (TotalPages > 1)
+                {
+                    <div class="dp-pagination-bar">
+                        <button class="dp-btn-action secondary" disabled="@(currentPage <= 1)" @onclick="() => currentPage--">
+                            ← Previous
+                        </button>
+                        <span class="dp-page-indicator">Page @currentPage of @TotalPages</span>
+                        <button class="dp-btn-action secondary" disabled="@(currentPage >= TotalPages)" @onclick="() => currentPage++">
+                            Next →
+                        </button>
+                    </div>
+                }
+            }
+        </div>
+    </main>
+</div>
+
+<!-- Modal: Edit Library Manifest -->
+@if (showEditModal)
+{
+    <div class="dp-modal-backdrop" @onclick="() => showEditModal = false">
+        <div class="dp-modal" @onclick:stopPropagation="true">
+            <div class="dp-modal-header">
+                <div>
+                    <h4 class="dp-modal-title">Edit Library Configuration</h4>
+                    <span class="dp-modal-subtitle">Update pack.json for '@selectedPackId'</span>
+                </div>
+                <button class="dp-clear-btn" @onclick="() => showEditModal = false">✕</button>
+            </div>
+            <div class="dp-modal-body">
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Display Name *</label>
+                    <input type="text" class="dp-form-input" placeholder="Library display name" @bind="editPack.DisplayName" />
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Description</label>
+                    <input type="text" class="dp-form-input" placeholder="Brief summary of this library collection" @bind="editPack.Description" />
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">System Persona &amp; Grounding Prompt *</label>
+                    <textarea class="dp-form-textarea" rows="5" @bind="editPack.SystemPrompt" placeholder="Persona instructions and citation behavior for the AI"></textarea>
+                    <span class="dp-form-hint">Governs how the local language model reasons over retrieved excerpts.</span>
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Sample Queries (Comma or newline separated)</label>
+                    <textarea class="dp-form-textarea" rows="3" placeholder="Query 1, Query 2, Query 3" @bind="editPack.SampleQueriesCsv"></textarea>
+                    <span class="dp-form-hint">Suggested starter inquiry chips shown on the search page.</span>
+                </div>
+            </div>
+            <div class="dp-modal-footer">
+                <button class="dp-btn-action secondary" @onclick="() => showEditModal = false">Cancel</button>
+                <button class="dp-btn-primary" @onclick="SavePackManifestAsync">Save Changes</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Modal: Create New Knowledge Pack -->
+@if (showCreateModal)
+{
+    <div class="dp-modal-backdrop" @onclick="() => showCreateModal = false">
+        <div class="dp-modal" @onclick:stopPropagation="true">
+            <div class="dp-modal-header">
+                <div>
+                    <h4 class="dp-modal-title">Create Knowledge Pack</h4>
+                    <span class="dp-modal-subtitle">Configure an isolated local subject library</span>
+                </div>
+                <button class="dp-clear-btn" @onclick="() => showCreateModal = false">✕</button>
+            </div>
+            <div class="dp-modal-body">
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Display Name *</label>
+                    <input type="text" class="dp-form-input" placeholder="e.g. Automotive Diagnostics &amp; Repair" @bind="newPack.DisplayName" />
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Pack Identifier (Slug) *</label>
+                    <input type="text" class="dp-form-input" placeholder="e.g. autorepair" @bind="newPack.Id" />
+                    <span class="dp-form-hint">Used as the folder name. Lowercase letters, numbers, and dashes only.</span>
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Description</label>
+                    <input type="text" class="dp-form-input" placeholder="Brief summary of this library collection" @bind="newPack.Description" />
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">System Persona &amp; Grounding Prompt</label>
+                    <textarea class="dp-form-textarea" rows="4" @bind="newPack.SystemPrompt"></textarea>
+                </div>
+                <div class="dp-form-group">
+                    <label class="dp-form-label">Sample Queries (Comma-separated)</label>
+                    <input type="text" class="dp-form-input" placeholder="Query 1, Query 2, Query 3" @bind="newPack.SampleQueriesCsv" />
+                </div>
+            </div>
+            <div class="dp-modal-footer">
+                <button class="dp-btn-action secondary" @onclick="() => showCreateModal = false">Cancel</button>
+                <button class="dp-btn-primary" @onclick="CreatePackAsync">Create Library</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Modal: Import .docupack Archive -->
+@if (showImportModal)
+{
+    <div class="dp-modal-backdrop" @onclick="() => showImportModal = false">
+        <div class="dp-modal" @onclick:stopPropagation="true">
+            <div class="dp-modal-header">
+                <div>
+                    <h4 class="dp-modal-title">Import Knowledge Pack</h4>
+                    <span class="dp-modal-subtitle">Mount a pre-indexed .docupack archive</span>
+                </div>
+                <button class="dp-clear-btn" @onclick="() => showImportModal = false">✕</button>
+            </div>
+            <div class="dp-modal-body">
+                <p class="dp-modal-subtitle mb-3" style="color: #cbd5e1;">
+                    Select an exported <strong>.docupack</strong> or <strong>.zip</strong> bundle. All vectors, full-text indexes, documents, and system prompts will be restored and mounted immediately.
+                </p>
+
+                <div class="dp-dropzone-card @(isImporting ? "is-uploading" : "")" style="min-height: 180px;">
+                    <InputFile OnChange="HandlePackImport" class="dp-file-input" accept=".docupack,.zip" disabled="@isImporting" />
+                    <div class="dp-dropzone-inner">
+                        <div class="dp-dropzone-icon">
+                            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                            </svg>
+                        </div>
+                        <h5 class="dp-dropzone-title">Click or Drop .docupack File Here</h5>
+                        <span class="dp-dropzone-browse-btn">Select Archive</span>
+
+                        @if (isImporting)
+                        {
+                            <div class="dp-uploading-indicator mt-3">
+                                <span class="dp-spinner"></span>
+                                <span>Unpacking and mounting library...</span>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+            <div class="dp-modal-footer">
+                <button class="dp-btn-action secondary" @onclick="() => showImportModal = false" disabled="@isImporting">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    /* ==========================================================================
+           DOCUPACK MASTER DESIGN SYSTEM (SELF-CONTAINED)
+           ========================================================================== */
+    :root {
+        --dp-bg: #0b0f19;
+        --dp-surface: #111827;
+        --dp-surface-elevated: #1f2937;
+        --dp-surface-border: #374151;
+        --dp-primary: #3b82f6;
+        --dp-primary-hover: #2563eb;
+        --dp-accent: #10b981;
+        --dp-danger: #ef4444;
+        --dp-text: #f9fafb;
+        --dp-text-muted: #9ca3af;
+        --dp-radius: 12px;
+        --dp-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    .dp-workspace {
+        min-height: 100vh;
+        background-color: var(--dp-bg);
+        color: var(--dp-text);
+        font-family: var(--dp-font);
+        display: flex;
+        flex-direction: column;
+    }
+
+    /* Top App Header */
+    .dp-header {
+        height: 64px;
+        background: rgba(17, 24, 39, 0.9);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--dp-surface-border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 2rem;
+        position: sticky;
+        top: 0;
+        z-index: 50;
+    }
+
+    .dp-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .dp-logo-link {
+        text-decoration: none;
+    }
+
+    .dp-logo-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #3b82f6, #10b981);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: white;
+    }
+
+    .dp-title {
+        font-weight: 700;
+        font-size: 1.15rem;
+        letter-spacing: -0.02em;
+        display: block;
+    }
+
+    .dp-version {
+        font-size: 0.72rem;
+        color: var(--dp-text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    .dp-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    /* License Pill Styling */
+    .dp-license-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(31, 41, 55, 0.85);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text-muted);
+        font-size: 0.76rem;
+        font-weight: 600;
+        padding: 5px 14px;
+        border-radius: 9999px;
+        white-space: nowrap;
+    }
+
+        .dp-license-pill.is-pro {
+            background: rgba(59, 130, 246, 0.12);
+            border-color: rgba(59, 130, 246, 0.35);
+            color: #93c5fd;
+        }
+
+    .dp-license-icon {
+        font-size: 0.82rem;
+    }
+
+    .dp-license-text {
+        font-weight: 700;
+    }
+
+    .dp-license-divider {
+        color: var(--dp-surface-border);
+    }
+
+    .dp-license-name {
+        color: #f3f4f6;
+        font-weight: 600;
+    }
+
+    .dp-license-email {
+        color: var(--dp-text-muted);
+        font-weight: 400;
+        font-size: 0.72rem;
+    }
+
+    /* Main Container */
+    .dp-main {
+        max-width: 1180px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 2rem 1.5rem 4rem 1.5rem;
+        flex: 1;
+    }
+
+    /* Cards */
+    .dp-card {
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 16px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    }
+
+    /* Overview Grid */
+    .dp-grid-overview {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+    }
+
+    @@media (max-width: 860px) {
+        .dp-grid-overview {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .dp-pack-details-card {
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+
+    .dp-card-header-clean {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .dp-pack-action-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .dp-label-micro {
+        font-size: 0.68rem;
+        color: #60a5fa;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+    }
+
+    .dp-select-wrap {
+        width: 100%;
+    }
+
+    .dp-select {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 0.95rem;
+        font-weight: 600;
+        outline: none;
+        cursor: pointer;
+        width: 100%;
+    }
+
+        .dp-select:focus {
+            border-color: var(--dp-primary);
+        }
+
+    .dp-stat-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-top: 1rem;
+    }
+
+    .dp-stat-box {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 10px;
+        padding: 12px;
+        text-align: center;
+    }
+
+    .dp-stat-value {
+        font-size: 1.25rem;
+        font-weight: 800;
+        color: var(--dp-text);
+        display: block;
+    }
+
+    .dp-stat-label {
+        font-size: 0.72rem;
+        color: var(--dp-text-muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-top: 2px;
+        display: block;
+    }
+
+    /* Drag & Drop Card */
+    .dp-dropzone-card {
+        position: relative;
+        border: 2px dashed #4b5563;
+        padding: 1.5rem;
+        text-align: center;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+        .dp-dropzone-card:hover {
+            border-color: var(--dp-primary);
+            background: rgba(59, 130, 246, 0.04);
+        }
+
+        .dp-dropzone-card.is-uploading {
+            pointer-events: none;
+            opacity: 0.7;
+        }
+
+    .dp-file-input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+        z-index: 5;
+    }
+
+    .dp-dropzone-inner {
+        pointer-events: none;
+    }
+
+    .dp-dropzone-icon {
+        color: #60a5fa;
+        margin-bottom: 8px;
+    }
+
+    .dp-dropzone-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        margin-bottom: 4px;
+    }
+
+    .dp-dropzone-hint {
+        font-size: 0.8rem;
+        color: var(--dp-text-muted);
+        margin-bottom: 10px;
+    }
+
+    .dp-dropzone-browse-btn {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: #93c5fd;
+        background: rgba(59, 130, 246, 0.15);
+        padding: 5px 12px;
+        border-radius: 6px;
+    }
+
+    .dp-uploading-indicator {
+        margin-top: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: 0.82rem;
+        color: #34d399;
+    }
+
+    /* Explorer Toolbar */
+    .dp-table-card {
+        padding: 1.25rem 1.5rem 1.5rem 1.5rem;
+        overflow: hidden;
+    }
+
+    .dp-explorer-toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1.25rem;
+        gap: 16px;
+        flex-wrap: wrap;
+    }
+
+    .dp-search-filter {
+        position: relative;
+        display: flex;
+        align-items: center;
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 10px;
+        padding: 6px 12px;
+        min-width: 280px;
+        flex: 1;
+        max-width: 440px;
+    }
+
+        .dp-search-filter svg {
+            color: var(--dp-text-muted);
+            margin-right: 8px;
+        }
+
+    .dp-filter-input {
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--dp-text);
+        font-size: 0.9rem;
+        width: 100%;
+    }
+
+    .dp-toolbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .dp-count-pill {
+        font-size: 0.78rem;
+        color: var(--dp-text-muted);
+    }
+
+    /* Data Table */
+    .dp-table-container {
+        overflow-x: auto;
+    }
+
+    .dp-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+    }
+
+        .dp-table th {
+            text-align: left;
+            padding: 10px 14px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            color: var(--dp-text-muted);
+            border-bottom: 1px solid var(--dp-surface-border);
+        }
+
+        .dp-table td {
+            padding: 12px 14px;
+            border-bottom: 1px solid rgba(55, 65, 81, 0.5);
+            vertical-align: middle;
+        }
+
+        .dp-table tr:hover td {
+            background: rgba(31, 41, 55, 0.4);
+        }
+
+    .dp-doc-title {
+        font-weight: 600;
+        color: #f3f4f6;
+        display: block;
+        max-width: 500px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .dp-text-dim {
+        color: var(--dp-text-muted);
+        font-size: 0.82rem;
+    }
+
+    .dp-chunk-badge {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: #cbd5e1;
+        font-size: 0.75rem;
+        padding: 2px 7px;
+        border-radius: 6px;
+    }
+
+    .dp-file-tag {
+        font-size: 0.65rem;
+        font-weight: 800;
+        padding: 3px 6px;
+        border-radius: 4px;
+        letter-spacing: 0.05em;
+    }
+
+        .dp-file-tag.pdf {
+            background: rgba(239, 68, 68, 0.2);
+            color: #f87171;
+        }
+
+        .dp-file-tag.docx {
+            background: rgba(59, 130, 246, 0.2);
+            color: #60a5fa;
+        }
+
+        .dp-file-tag.txt {
+            background: rgba(16, 185, 129, 0.2);
+            color: #34d399;
+        }
+
+        .dp-file-tag.doc {
+            background: rgba(217, 119, 6, 0.2);
+            color: #fbbf24;
+        }
+
+    .dp-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .dp-btn-row-action {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+
+        .dp-btn-row-action.sm {
+            padding: 4px 8px;
+            font-size: 0.72rem;
+        }
+
+        .dp-btn-row-action.view:hover {
+            background: var(--dp-primary);
+            border-color: var(--dp-primary);
+            color: white;
+        }
+
+        .dp-btn-row-action.delete {
+            border-color: rgba(239, 68, 68, 0.3);
+            background: rgba(239, 68, 68, 0.08);
+        }
+
+            .dp-btn-row-action.delete:hover {
+                background: var(--dp-danger);
+                border-color: var(--dp-danger);
+                color: white;
+            }
+
+    /* Buttons */
+    .dp-btn-primary {
+        background: var(--dp-primary);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-weight: 600;
+        font-size: 0.85rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: background 0.15s ease;
+    }
+
+        .dp-btn-primary:hover {
+            background: var(--dp-primary-hover);
+        }
+
+    .dp-btn-action {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        padding: 7px 12px;
+        border-radius: 8px;
+        text-decoration: none;
+        font-size: 0.82rem;
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+        .dp-btn-action.sm {
+            padding: 4px 8px;
+            font-size: 0.72rem;
+        }
+
+        .dp-btn-action:hover:not(:disabled) {
+            background: #374151;
+        }
+
+        .dp-btn-action:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+    .dp-clear-btn {
+        background: none;
+        border: none;
+        color: var(--dp-text-muted);
+        cursor: pointer;
+        font-size: 0.95rem;
+    }
+
+    /* Pagination */
+    .dp-pagination-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 1.25rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--dp-surface-border);
+    }
+
+    .dp-page-indicator {
+        font-size: 0.82rem;
+        color: var(--dp-text-muted);
+    }
+
+    /* Alerts */
+    .dp-alert {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 16px;
+        border-radius: 10px;
+        margin-bottom: 1.5rem;
+        font-size: 0.88rem;
+    }
+
+        .dp-alert.is-success {
+            background: rgba(16, 185, 129, 0.15);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            color: #34d399;
+        }
+
+        .dp-alert.is-error {
+            background: rgba(239, 68, 68, 0.15);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #f87171;
+        }
+
+    /* Modal */
+    .dp-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.75);
+        backdrop-filter: blur(6px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 100;
+    }
+
+    .dp-modal {
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 16px;
+        width: 100%;
+        max-width: 560px;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+    }
+
+    .dp-modal-header {
+        padding: 1.25rem 1.5rem;
+        border-bottom: 1px solid var(--dp-surface-border);
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+    }
+
+    .dp-modal-title {
+        font-size: 1.2rem;
+        font-weight: 800;
+        margin: 0;
+    }
+
+    .dp-modal-subtitle {
+        font-size: 0.8rem;
+        color: var(--dp-text-muted);
+    }
+
+    .dp-modal-body {
+        padding: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .dp-modal-footer {
+        padding: 1rem 1.5rem;
+        border-top: 1px solid var(--dp-surface-border);
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+    }
+
+    .dp-form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .dp-form-label {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #cbd5e1;
+    }
+
+    .dp-form-input, .dp-form-textarea {
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        color: var(--dp-text);
+        padding: 9px 12px;
+        border-radius: 8px;
+        font-size: 0.9rem;
+        outline: none;
+    }
+
+        .dp-form-input:focus, .dp-form-textarea:focus {
+            border-color: var(--dp-primary);
+        }
+
+    .dp-form-hint {
+        font-size: 0.72rem;
+        color: var(--dp-text-muted);
+    }
+
+    .dp-empty-state {
+        text-align: center;
+        padding: 3rem 1rem;
+    }
+
+    .dp-spinner {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border: 2px solid rgba(255, 255, 255, 0.3);
+        border-radius: 50%;
+        border-top-color: white;
+        animation: spin 0.8s linear infinite;
+    }
+
+    @@keyframes spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+</style>
+
+@code {
+    private List<PackSummary> availablePacks = [];
+    private string selectedPackId = "";
+    private List<DocumentItemSummary> documents = [];
+    private AppLicenseStatus? licenseInfo;
+    private string searchQuery = "";
+    private int currentPage = 1;
+    private const int PageSize = 15;
+
+    private bool isUploading = false;
+    private bool isImporting = false;
+    private bool showCreateModal = false;
+    private bool showImportModal = false;
+    private bool showEditModal = false;
+    private string statusMessage = "";
+    private bool isError = false;
+
+    private CreatePackRequest newPack = new();
+    private UpdatePackManifestRequest editPack = new();
+
+    private IReadOnlyList<DocumentItemSummary> FilteredDocuments =>
+        string.IsNullOrWhiteSpace(searchQuery)
+            ? documents
+            : documents.Where(d => d.FileName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private IReadOnlyList<DocumentItemSummary> PagedDocuments =>
+        FilteredDocuments.Skip((currentPage - 1) * PageSize).Take(PageSize).ToList();
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredDocuments.Count / (double)PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            licenseInfo = await Http.GetFromJsonAsync<AppLicenseStatus>("api/knowledge/license");
+        }
+        catch { }
+
+        await LoadPacks();
+    }
+
+    private async Task LoadPacks()
+    {
+        availablePacks = await Http.GetFromJsonAsync<List<PackSummary>>("api/knowledge/packs") ?? [];
+        if (availablePacks.Count > 0 && string.IsNullOrWhiteSpace(selectedPackId))
+        {
+            selectedPackId = availablePacks[0].Id;
+        }
+        await LoadDocuments();
+    }
+
+    private async Task LoadDocuments()
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId))
+        {
+            documents = [];
+            return;
+        }
+
+        documents = await Http.GetFromJsonAsync<List<DocumentItemSummary>>($"api/management/{selectedPackId}/documents") ?? [];
+        currentPage = 1;
+    }
+
+    private async Task OpenEditModal()
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId)) return;
+
+        try
+        {
+            var manifest = await Http.GetFromJsonAsync<PackManifest>($"api/management/{selectedPackId}/manifest");
+            if (manifest is not null)
+            {
+                editPack = new UpdatePackManifestRequest
+                {
+                    DisplayName = manifest.DisplayName,
+                    Description = manifest.Description,
+                    SystemPrompt = manifest.SystemPrompt,
+                    SampleQueriesCsv = string.Join(", ", manifest.SampleQueries)
+                };
+                showEditModal = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Failed to load manifest: {ex.Message}";
+            isError = true;
+        }
+    }
+
+    private async Task SavePackManifestAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId)) return;
+
+        if (string.IsNullOrWhiteSpace(editPack.DisplayName) || string.IsNullOrWhiteSpace(editPack.SystemPrompt))
+        {
+            statusMessage = "Display Name and System Persona are required.";
+            isError = true;
+            return;
+        }
+
+        try
+        {
+            var res = await Http.PutAsJsonAsync($"api/management/{selectedPackId}/manifest", editPack);
+            var result = await res.Content.ReadFromJsonAsync<PackOperationResult>();
+
+            if (res.IsSuccessStatusCode && result?.Success == true)
+            {
+                showEditModal = false;
+                statusMessage = result.Message;
+                isError = false;
+                await LoadPacks();
+            }
+            else
+            {
+                statusMessage = result?.Message ?? "Failed to save pack.json.";
+                isError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Save error: {ex.Message}";
+            isError = true;
+        }
+    }
+
+    private async Task HandleFileUpload(InputFileChangeEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId)) return;
+
+        isUploading = true;
+        statusMessage = "";
+        isError = false;
+
+        try
+        {
+            foreach (var file in e.GetMultipleFiles(20))
+            {
+                using var content = new MultipartFormDataContent();
+                var fileContent = new StreamContent(file.OpenReadStream(maxAllowedSize: 250_000_000));
+                fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(file.ContentType);
+                content.Add(fileContent, "file", file.Name);
+
+                var res = await Http.PostAsync($"api/management/{selectedPackId}/upload", content);
+                if (!res.IsSuccessStatusCode)
+                {
+                    var err = await res.Content.ReadFromJsonAsync<PackOperationResult>();
+                    statusMessage = err?.Message ?? $"Failed to upload '{file.Name}'.";
+                    isError = true;
+                    break;
+                }
+            }
+
+            if (!isError)
+            {
+                statusMessage = "Upload and indexing completed successfully!";
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Upload error: {ex.Message}";
+            isError = true;
+        }
+        finally
+        {
+            isUploading = false;
+            await LoadDocuments();
+        }
+    }
+
+    private async Task DeleteDoc(string fileName)
+    {
+        bool confirmed = await JS.InvokeAsync<bool>("confirm", $"Are you sure you want to delete '{fileName}'? This will permanently purge its text chunks and vectors.");
+        if (!confirmed) return;
+
+        var res = await Http.DeleteAsync($"api/management/{selectedPackId}/docs/{Uri.EscapeDataString(fileName)}");
+        if (res.IsSuccessStatusCode)
+        {
+            statusMessage = $"'{fileName}' was deleted and vectors pruned.";
+            isError = false;
+            await LoadDocuments();
+        }
+        else
+        {
+            statusMessage = $"Failed to delete '{fileName}'.";
+            isError = true;
+        }
+    }
+
+    private async Task DeleteCurrentLibrary()
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId)) return;
+
+        bool confirmed = await JS.InvokeAsync<bool>("confirm",
+            $"DANGER: Are you sure you want to permanently delete the '{selectedPackId}' library and all of its files and vector databases? This cannot be undone.");
+
+        if (!confirmed) return;
+
+        var res = await Http.DeleteAsync($"api/management/packs/{selectedPackId}");
+        var result = await res.Content.ReadFromJsonAsync<PackOperationResult>();
+
+        if (res.IsSuccessStatusCode && result?.Success == true)
+        {
+            statusMessage = result.Message;
+            isError = false;
+            selectedPackId = "";
+            await LoadPacks();
+        }
+        else
+        {
+            statusMessage = result?.Message ?? "Failed to delete library.";
+            isError = true;
+        }
+    }
+
+    private async Task HandlePackImport(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file is null) return;
+
+        isImporting = true;
+        statusMessage = "";
+        isError = false;
+
+        try
+        {
+            using var content = new MultipartFormDataContent();
+            var fileContent = new StreamContent(file.OpenReadStream(maxAllowedSize: 1_000_000_000)); // 1 GB max bundle
+            fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            content.Add(fileContent, "file", file.Name);
+
+            var res = await Http.PostAsync("api/management/import", content);
+            var result = await res.Content.ReadFromJsonAsync<PackOperationResult>();
+
+            if (res.IsSuccessStatusCode && result?.Success == true)
+            {
+                showImportModal = false;
+                statusMessage = result.Message;
+                isError = false;
+                selectedPackId = result.PackId ?? "";
+                await LoadPacks();
+            }
+            else
+            {
+                statusMessage = result?.Message ?? "Failed to import knowledge pack.";
+                isError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Import error: {ex.Message}";
+            isError = true;
+        }
+        finally
+        {
+            isImporting = false;
+        }
+    }
+
+    private async Task CreatePackAsync()
+    {
+        if (string.IsNullOrWhiteSpace(newPack.DisplayName) || string.IsNullOrWhiteSpace(newPack.Id))
+        {
+            statusMessage = "Display Name and ID are required.";
+            isError = true;
+            return;
+        }
+
+        var res = await Http.PostAsJsonAsync("api/management/packs/create", newPack);
+        var result = await res.Content.ReadFromJsonAsync<PackOperationResult>();
+
+        if (res.IsSuccessStatusCode && result?.Success == true)
+        {
+            showCreateModal = false;
+            statusMessage = result.Message;
+            isError = false;
+            selectedPackId = result.PackId ?? newPack.Id;
+            newPack = new();
+            await LoadPacks();
+        }
+        else
+        {
+            statusMessage = result?.Message ?? "Failed to create knowledge pack.";
+            isError = true;
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024 * 1024 * 1024)
+            return $"{(bytes / 1024f / 1024f / 1024f):N2} GB";
+        if (bytes >= 1024 * 1024)
+            return $"{(bytes / 1024f / 1024f):N1} MB";
+        return $"{bytes / 1024f:N0} KB";
+    }
+}
