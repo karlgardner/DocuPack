@@ -141,18 +141,21 @@
                     {
                         if (msg.Role.Equals("user", StringComparison.OrdinalIgnoreCase))
                         {
-                            var (scopedFile, _) = ExtractQuotedFileMention(msg.Content);
-                            bool isMatched = !string.IsNullOrEmpty(scopedFile) && IsFileInActivePack(scopedFile);
+                            var (scopedFiles, _) = ExtractQuotedFileMentions(msg.Content);
                             <div class="dp-msg user">
                                 <div class="dp-msg-role">You</div>
-                                @if (!string.IsNullOrEmpty(scopedFile))
+                                @if (scopedFiles.Count > 0)
                                 {
                                     <div class="dp-scope-chip-row">
-                                        <span class="dp-scope-chip @(isMatched ? "is-matched" : "is-missing")"
-                                              title="@(isMatched ? "Scoped strictly to this document" : "Document not found in active pack index; fell back to general search")">
-                                            <span>@(isMatched ? "🎯 Scoped to:" : "⚠️ Not found:")</span>
-                                            <span class="dp-scope-chip-name">@scopedFile</span>
-                                        </span>
+                                        @foreach (var scopedFile in scopedFiles)
+                                        {
+                                            bool isMatched = IsFileInActivePack(scopedFile);
+                                            <span class="dp-scope-chip @(isMatched ? "is-matched" : "is-missing")"
+                                                  title="@(isMatched ? "Scoped to this document" : "Document not found in active pack index")">
+                                                <span>@(isMatched ? "🎯 Scoped to:" : "⚠️ Not found:")</span>
+                                                <span class="dp-scope-chip-name">@scopedFile</span>
+                                            </span>
+                                        }
                                     </div>
                                 }
                                 <div class="dp-msg-content">@msg.Content</div>
@@ -287,22 +290,26 @@
                         </div>
                     }
 
-                    @if (!string.IsNullOrEmpty(draftTargetFile))
+                    @if (draftTargetFiles.Count > 0)
                     {
-                        bool draftMatched = IsFileInActivePack(draftTargetFile);
                         <div class="dp-draft-scope-bar">
-                            <span class="dp-scope-chip @(draftMatched ? "is-matched" : "is-missing")">
-                                <span>@(draftMatched ? "🎯 Scoped to:" : "⚠️ Not found in index:")</span>
-                                <span class="dp-scope-chip-name">@draftTargetFile</span>
-                                <button type="button" class="dp-scope-chip-remove" @onclick="RemoveDraftScope" title="Remove document scope">✕</button>
-                            </span>
+                            @foreach (var file in draftTargetFiles)
+                            {
+                                bool draftMatched = IsFileInActivePack(file);
+                                var target = file;
+                                <span class="dp-scope-chip @(draftMatched ? "is-matched" : "is-missing")">
+                                    <span>@(draftMatched ? "🎯 Scoped to:" : "⚠️ Not found in index:")</span>
+                                    <span class="dp-scope-chip-name">@target</span>
+                                    <button type="button" class="dp-scope-chip-remove" @onclick="() => RemoveDraftScope(target)" title="Remove document scope">✕</button>
+                                </span>
+                            }
                         </div>
                     }
 
                     <div class="dp-search-box @(isStreaming ? "is-loading" : "")">
                         <input type="text"
                                class="dp-input"
-                               placeholder="Ask anything across this library... (Tip: type @@ to pick a document)"
+                               placeholder="Ask anything... (Tip: type @@ to scope one or more documents to compare)"
                                value="@userQuestion"
                                @oninput="OnQuestionInput"
                                @onkeydown="HandleKeyDown"
@@ -313,18 +320,28 @@
                             <button class="dp-clear-btn" @onclick="ClearQuestion">✕</button>
                         }
 
-                        <button class="dp-submit-btn" @onclick="SubmitQuestion" disabled="@(isSubmitting || isStreaming || string.IsNullOrWhiteSpace(userQuestion) || !(activePack?.IsLicensed ?? false))">
-                            @if (isStreaming || isSubmitting)
-                            {
-                                <span class="dp-spinner"></span>
-                                <span>@(isStreaming ? "Streaming..." : "Preparing...")</span>
-                            }
-                            else
-                            {
-                                <span>Ask</span>
-                                <kbd class="dp-kbd">↵</kbd>
-                            }
-                        </button>
+                        @if (isStreaming)
+                        {
+                            <button type="button" class="dp-stop-btn" @onclick="StopGeneration" title="Stop generating response">
+                                <span class="dp-stop-square">■</span>
+                                <span>Stop</span>
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="dp-submit-btn" @onclick="SubmitQuestion" disabled="@(isSubmitting || string.IsNullOrWhiteSpace(userQuestion) || !(activePack?.IsLicensed ?? false))">
+                                @if (isSubmitting)
+                                {
+                                    <span class="dp-spinner"></span>
+                                    <span>Preparing...</span>
+                                }
+                                else
+                                {
+                                    <span>Ask</span>
+                                    <kbd class="dp-kbd">↵</kbd>
+                                }
+                            </button>
+                        }
                     </div>
                 </div>
             </div>
@@ -998,6 +1015,30 @@
             cursor: not-allowed;
         }
 
+    .dp-stop-btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(239, 68, 68, 0.16);
+        color: #f87171;
+        border: 1px solid rgba(239, 68, 68, 0.45);
+        border-radius: 8px;
+        padding: 8px 16px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+    }
+
+        .dp-stop-btn:hover {
+            background: rgba(239, 68, 68, 0.28);
+            color: #ffffff;
+        }
+
+    .dp-stop-square {
+        font-size: 0.78rem;
+        line-height: 1;
+    }
+
     .dp-btn-primary.sm {
         padding: 4px 8px;
         font-size: 0.75rem;
@@ -1064,6 +1105,7 @@
     private bool isStreaming = false;
     private string streamingText = "";
     private List<SourceCitation> liveCitations = [];
+    private CancellationTokenSource? generationCts;
 
     // @ Mention Autocomplete State
     private List<string> packFileNames = [];
@@ -1072,10 +1114,10 @@
     private int mentionSelectedIndex = 0;
     private int mentionStartIndex = -1;
 
-    // Strictly requires quotes around the target file name: @"filename" or @'filename'
+    // Strictly requires quotes around each target file name: @"filename" or @'filename'
     private static readonly Regex QuotedFileMentionRegex = new("@[\"'\"']([^\"']+)[\"']", RegexOptions.Compiled);
 
-    private string? draftTargetFile => ExtractQuotedFileMention(userQuestion).TargetFile;
+    private List<string> draftTargetFiles => ExtractQuotedFileMentions(userQuestion).TargetFiles;
 
     private bool IsFileInActivePack(string fileName) =>
         packFileNames.Any(f => string.Equals(f, fileName, StringComparison.OrdinalIgnoreCase));
@@ -1136,7 +1178,7 @@
 
         string afterAt = userQuestion[(atIndex + 1)..];
 
-        // If already quoted/closed or contains a trailing space after a closed mention, close dropdown
+        // If already quoted/closed, close dropdown
         if (afterAt.StartsWith("\"") || afterAt.StartsWith("'"))
         {
             CloseMentionDropdown();
@@ -1177,13 +1219,18 @@
         CloseMentionDropdown();
     }
 
-    private void RemoveDraftScope()
+    private void RemoveDraftScope(string targetFile)
     {
-        var match = QuotedFileMentionRegex.Match(userQuestion);
-        if (match.Success)
+        var matches = QuotedFileMentionRegex.Matches(userQuestion);
+        for (int i = matches.Count - 1; i >= 0; i--)
         {
-            userQuestion = userQuestion.Remove(match.Index, match.Length).TrimStart();
+            if (string.Equals(matches[i].Groups[1].Value.Trim(), targetFile, StringComparison.OrdinalIgnoreCase))
+            {
+                userQuestion = userQuestion.Remove(matches[i].Index, matches[i].Length);
+                break;
+            }
         }
+        userQuestion = Regex.Replace(userQuestion, @"\s{2,}", " ").TrimStart();
         CloseMentionDropdown();
     }
 
@@ -1199,6 +1246,15 @@
     {
         userQuestion = string.Empty;
         CloseMentionDropdown();
+    }
+
+    private void StopGeneration()
+    {
+        try
+        {
+            generationCts?.Cancel();
+        }
+        catch { }
     }
 
     private async Task LoadSessionsForPack(string packId)
@@ -1280,27 +1336,42 @@
         }
     }
 
-    private static (string? TargetFile, string CleanedQuestion) ExtractQuotedFileMention(string question)
+    private static (List<string> TargetFiles, string CleanedQuestion) ExtractQuotedFileMentions(string question)
     {
         if (string.IsNullOrWhiteSpace(question))
         {
-            return (null, question);
+            return ([], question);
         }
 
-        var match = QuotedFileMentionRegex.Match(question);
-        if (!match.Success)
+        var matches = QuotedFileMentionRegex.Matches(question);
+        if (matches.Count == 0)
         {
-            return (null, question);
+            return ([], question);
         }
 
-        string targetFile = match.Groups[1].Value.Trim();
-        string cleaned = question.Remove(match.Index, match.Length).Trim();
+        var files = new List<string>();
+        var cleaned = question;
+
+        for (int i = matches.Count - 1; i >= 0; i--)
+        {
+            var m = matches[i];
+            string file = m.Groups[1].Value.Trim();
+            if (!string.IsNullOrEmpty(file) && !files.Contains(file, StringComparer.OrdinalIgnoreCase))
+            {
+                files.Insert(0, file);
+            }
+            cleaned = cleaned.Remove(m.Index, m.Length);
+        }
+
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
         if (string.IsNullOrWhiteSpace(cleaned))
         {
-            cleaned = "Summarize the key information in this document.";
+            cleaned = files.Count > 1
+                ? "Compare the key information across these documents."
+                : "Summarize the key information in this document.";
         }
 
-        return (targetFile, cleaned);
+        return (files, cleaned);
     }
 
     private async Task SubmitQuestion()
@@ -1330,9 +1401,16 @@
         streamingText = "";
         liveCitations = [];
 
+        generationCts?.Dispose();
+        generationCts = new CancellationTokenSource();
+        var ct = generationCts.Token;
+
         // 3. Immediately yield control to SignalR to render the user message & lock inputs
         StateHasChanged();
         await Task.Yield();
+
+        List<SourceCitation> citations = [];
+        bool wasCanceled = false;
 
         try
         {
@@ -1351,47 +1429,52 @@
             // Persist user message to SQLite
             await ConversationStore.AppendMessageAsync(tempUserMsg);
 
-            // 4. Check for @"quoted_file" mention
-            var (targetFile, effectiveQuestion) = ExtractQuotedFileMention(question);
+            // 4. Check for one or more @"quoted_file" mentions
+            var (targetFiles, effectiveQuestion) = ExtractQuotedFileMentions(question);
 
             var queryEmbeddings = await Embedder.GenerateAsync([effectiveQuestion]);
             var queryVector = queryEmbeddings.First().Vector;
 
-            IReadOnlyList<SearchResult> matches;
+            var combinedMatches = new List<SearchResult>();
 
-            // If a quoted document is specified, restrict search strictly to that document
-            if (!string.IsNullOrEmpty(targetFile))
+            if (targetFiles.Count > 0)
             {
-                matches = await pack.VectorStore.SearchByDocumentFileAsync(
-                    targetFile,
-                    queryVector,
-                    topK: 6);
-
-                // If not found by exact name, fallback to hybrid search across pack
-                if (matches.Count == 0)
+                int perFileTopK = targetFiles.Count == 1 ? 6 : 4;
+                foreach (var targetFile in targetFiles)
                 {
-                    matches = await pack.VectorStore.HybridSearchAsync(
+                    var fileMatches = await pack.VectorStore.SearchByDocumentFileAsync(
+                        targetFile,
+                        queryVector,
+                        topK: perFileTopK);
+                    combinedMatches.AddRange(fileMatches);
+                }
+
+                // If none of the named documents were found, fallback to general hybrid search
+                if (combinedMatches.Count == 0)
+                {
+                    var fallback = await pack.VectorStore.HybridSearchAsync(
                         queryVector,
                         effectiveQuestion,
                         topK: pack.Manifest.RagSettings.TopK,
                         minRelevance: pack.Manifest.RagSettings.MinRelevance,
                         useHybrid: pack.Manifest.RagSettings.UseHybrid);
+                    combinedMatches.AddRange(fallback);
                 }
             }
             else
             {
-                matches = await pack.VectorStore.HybridSearchAsync(
+                var hybridMatches = await pack.VectorStore.HybridSearchAsync(
                     queryVector,
                     question,
                     topK: pack.Manifest.RagSettings.TopK,
                     minRelevance: pack.Manifest.RagSettings.MinRelevance,
                     useHybrid: pack.Manifest.RagSettings.UseHybrid);
+                combinedMatches.AddRange(hybridMatches);
             }
 
-            var citations = new List<SourceCitation>();
             var contextBuilder = new StringBuilder();
 
-            foreach (var match in matches)
+            foreach (var match in combinedMatches)
             {
                 var meta = match.Metadata;
                 string title = meta.TryGetValue("title", out var t) ? t?.ToString() ?? "Document" : "Document";
@@ -1419,16 +1502,35 @@
             StateHasChanged();
 
             // 5. System Prompt: Direct Phi-3.5 never to emit file-access refusals
-            string systemDirective = string.IsNullOrEmpty(targetFile)
-                ? pack.Manifest.SystemPrompt
-                : $"""
+            string systemDirective;
+            if (targetFiles.Count == 0)
+            {
+                systemDirective = pack.Manifest.SystemPrompt;
+            }
+            else if (targetFiles.Count == 1)
+            {
+                systemDirective = $"""
                 {pack.Manifest.SystemPrompt}
 
                 CRITICAL DIRECTIVE:
-                The user has explicitly scoped this inquiry to document "{targetFile}".
+                The user has explicitly scoped this inquiry to document "{targetFiles[0]}".
                 All excerpts provided below under AUTHORITATIVE GROUNDING CONTEXT are the direct contents of this document.
                 NEVER state that you cannot access files or documents. Answer the question using the provided text directly.
                 """;
+            }
+            else
+            {
+                string fileList = string.Join(", ", targetFiles.Select(f => $"\"{f}\""));
+                systemDirective = $"""
+                {pack.Manifest.SystemPrompt}
+
+                CRITICAL DIRECTIVE:
+                The user has explicitly scoped this inquiry to multiple documents: {fileList}.
+                All excerpts provided below under AUTHORITATIVE GROUNDING CONTEXT are the direct contents of these documents, labeled by filename.
+                Compare or synthesize across them side-by-side clearly referencing each document name.
+                NEVER state that you cannot access files or documents. Answer using the provided text directly.
+                """;
+            }
 
             var chatHistory = new List<ChatMessage>
             {
@@ -1449,13 +1551,13 @@
                     turn.Content));
             }
 
-            // 6. Real-Time Token Streaming directly in process
+            // 6. Real-Time Token Streaming directly in process with cancellation support
             var chatOptions = new ChatOptions { MaxOutputTokens = 1024, Temperature = 0.3f };
-            var stream = ChatClient.GetStreamingResponseAsync(chatHistory, chatOptions);
+            var stream = ChatClient.GetStreamingResponseAsync(chatHistory, chatOptions, ct);
 
             int consecutiveBlankCount = 0;
 
-            await foreach (var update in stream)
+            await foreach (var update in stream.WithCancellation(ct))
             {
                 if (string.IsNullOrEmpty(update.Text))
                     continue;
@@ -1488,22 +1590,10 @@
                 streamingText += update.Text;
                 StateHasChanged();
             }
-
-            // Trim any trailing blank lines before saving
-            streamingText = streamingText.TrimEnd();
-
-            // 7. Save completed assistant response to DB
-            string citationsJson = JsonSerializer.Serialize(citations);
-            var assistantMsg = new ConversationMessage(
-                Id: Guid.NewGuid().ToString("N"),
-                SessionId: activeSessionId,
-                Role: "assistant",
-                Content: streamingText,
-                CitationsJson: citationsJson,
-                CreatedAtUtc: DateTime.UtcNow
-            );
-            currentMessages.Add(assistantMsg);
-            await ConversationStore.AppendMessageAsync(assistantMsg);
+        }
+        catch (OperationCanceledException)
+        {
+            wasCanceled = true;
         }
         catch (Exception ex)
         {
@@ -1511,6 +1601,35 @@
         }
         finally
         {
+            if (wasCanceled)
+            {
+                streamingText = string.IsNullOrWhiteSpace(streamingText)
+                    ? "(Generation stopped.)"
+                    : $"{streamingText.TrimEnd()}\n\n(Generation stopped.)";
+            }
+            else
+            {
+                streamingText = streamingText.TrimEnd();
+            }
+
+            // Save completed or stopped assistant response to DB
+            if (!string.IsNullOrWhiteSpace(streamingText))
+            {
+                string citationsJson = JsonSerializer.Serialize(citations);
+                var assistantMsg = new ConversationMessage(
+                    Id: Guid.NewGuid().ToString("N"),
+                    SessionId: activeSessionId,
+                    Role: "assistant",
+                    Content: streamingText,
+                    CitationsJson: citationsJson,
+                    CreatedAtUtc: DateTime.UtcNow
+                );
+                currentMessages.Add(assistantMsg);
+                try { await ConversationStore.AppendMessageAsync(assistantMsg); } catch { }
+            }
+
+            generationCts?.Dispose();
+            generationCts = null;
             isStreaming = false;
             isSubmitting = false;
             streamingText = "";
