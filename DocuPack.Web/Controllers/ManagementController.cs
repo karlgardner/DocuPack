@@ -1,4 +1,5 @@
-﻿using System.IO.Compression;
+﻿using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using DocuPack.Core.Extractors;
@@ -17,6 +18,9 @@ namespace DocuPack.Web.Controllers;
 [Route("api/[controller]")]
 public class ManagementController : ControllerBase
 {
+    private const long MaxLibrarySizeBytes = 5L * 1024 * 1024 * 1024; // 5 GB
+    private static readonly ConcurrentDictionary<string, ExportJobStatus> _exportJobs = new();
+
     private readonly KnowledgePackManager _packManager;
     private readonly IEnumerable<IDocumentExtractor> _extractors;
     private readonly OnnxEmbeddingGenerator _embedder;
@@ -32,6 +36,56 @@ public class ManagementController : ControllerBase
         _extractors = extractors;
         _embedder = embedder;
         _env = env;
+    }
+
+    public sealed class ExportJobStatus
+    {
+        public string JobId { get; init; } = "";
+        public string PackId { get; init; } = "";
+        public string State { get; set; } = "running"; // running | ready | failed
+        public int ProcessedFiles { get; set; }
+        public int TotalFiles { get; set; }
+        public int Percent { get; set; }
+        public string CurrentFile { get; set; } = "";
+        public string? TempZipPath { get; set; }
+        public string? Error { get; set; }
+    }
+
+    private static long GetDirectorySizeBytes(string directoryPath)
+    {
+        if (!Directory.Exists(directoryPath)) return 0;
+        long total = 0;
+        foreach (var file in Directory.EnumerateFiles(directoryPath, "*", SearchOption.AllDirectories))
+        {
+            try { total += new FileInfo(file).Length; } catch { }
+        }
+        return total;
+    }
+
+    private sealed class DeleteOnDisposeFileStream : FileStream
+    {
+        private readonly string _path;
+
+        public DeleteOnDisposeFileStream(string path)
+            : base(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 81920, useAsync: true)
+        {
+            _path = path;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                try { if (System.IO.File.Exists(_path)) System.IO.File.Delete(_path); } catch { }
+            }
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            try { if (System.IO.File.Exists(_path)) System.IO.File.Delete(_path); } catch { }
+        }
     }
 
     [HttpGet("{packId}/documents")]
@@ -56,7 +110,7 @@ public class ManagementController : ControllerBase
     }
 
     [HttpPost("{packId}/upload")]
-    [RequestSizeLimit(250_000_000)] // 250 MB max
+    [RequestSizeLimit(250_000_000)] // 250 MB max per file
     public async Task<ActionResult<PackOperationResult>> UploadDocument(string packId, IFormFile file, CancellationToken ct)
     {
         var pack = _packManager.GetPack(packId);
@@ -74,6 +128,19 @@ public class ManagementController : ControllerBase
             return BadRequest(new PackOperationResult(false, $"Unsupported format '{ext}'. Only .pdf, .docx, .doc, and .txt are supported."));
 
         string destinationPath = Path.Combine(pack.DocsDirectory, fileName);
+
+        // Enforce 5 GB library threshold before saving
+        long currentLibraryBytes = GetDirectorySizeBytes(pack.PackDirectory);
+        long existingFileBytes = System.IO.File.Exists(destinationPath) ? new FileInfo(destinationPath).Length : 0;
+        long projectedBytes = currentLibraryBytes - existingFileBytes + file.Length;
+
+        if (projectedBytes > MaxLibrarySizeBytes)
+        {
+            double projectedGb = projectedBytes / (1024d * 1024 * 1024);
+            return BadRequest(new PackOperationResult(
+                false,
+                $"Upload rejected: adding '{fileName}' would bring this library to {projectedGb:N2} GB, exceeding the 5.00 GB limit."));
+        }
 
         // 1. Save raw file to disk
         await using (var stream = new FileStream(destinationPath, FileMode.Create, FileAccess.Write))
@@ -232,73 +299,121 @@ public class ManagementController : ControllerBase
         return Ok(new PackOperationResult(true, $"Knowledge Pack '{manifest.DisplayName}' created successfully.", slug));
     }
 
-    [HttpGet("{packId}/export")]
-    public async Task<IActionResult> ExportPack(string packId, CancellationToken ct)
+    [HttpPost("{packId}/export/start")]
+    public ActionResult StartExport(string packId)
     {
         var pack = _packManager.GetPack(packId);
         if (pack is null)
-            return NotFound($"Pack '{packId}' not found.");
+            return NotFound(new { error = $"Pack '{packId}' not found." });
 
-        // 1. Flush SQLite WAL frames into the primary .db file
-        await pack.VectorStore.CheckpointWalAsync(ct);
+        long packSize = GetDirectorySizeBytes(pack.PackDirectory);
+        if (packSize > MaxLibrarySizeBytes)
+        {
+            double gb = packSize / (1024d * 1024 * 1024);
+            return BadRequest(new { error = $"Library is {gb:N2} GB, which exceeds the 5.00 GB export limit." });
+        }
+
+        string jobId = Guid.NewGuid().ToString("N");
+        var job = new ExportJobStatus
+        {
+            JobId = jobId,
+            PackId = packId,
+            State = "running",
+            Percent = 0,
+            CurrentFile = "Preparing..."
+        };
+        _exportJobs[jobId] = job;
 
         string appTempRoot = Path.Combine(_env.ContentRootPath, ".temp");
         Directory.CreateDirectory(appTempRoot);
-        var tempZipPath = Path.Combine(appTempRoot, $"{packId}_{Guid.NewGuid():N}.docupack");
+        string tempZipPath = Path.Combine(appTempRoot, $"{packId}_{jobId}.docupack");
+        job.TempZipPath = tempZipPath;
 
-        try
+        _ = Task.Run(async () =>
         {
-            // 2. Build the zip archive entry-by-entry with FileShare.ReadWrite to avoid file locks
-            await using (var zipStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: false))
+            try
             {
+                // 1. Flush SQLite WAL frames into the primary .db file
+                await pack.VectorStore.CheckpointWalAsync(CancellationToken.None);
+
                 var packDir = new DirectoryInfo(pack.PackDirectory);
-                var allFiles = packDir.GetFiles("*", SearchOption.AllDirectories);
+                var allFiles = packDir.GetFiles("*", SearchOption.AllDirectories)
+                    .Where(f => !f.Extension.Equals(".db-wal", StringComparison.OrdinalIgnoreCase) &&
+                                !f.Extension.Equals(".db-shm", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
-                foreach (var file in allFiles)
+                job.TotalFiles = allFiles.Count;
+
+                await using (var zipStream = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize: 81920, useAsync: true))
+                using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: false))
                 {
-                    ct.ThrowIfCancellationRequested();
-
-                    // Skip live SQLite journal/lock files
-                    if (file.Extension.Equals(".db-wal", StringComparison.OrdinalIgnoreCase) ||
-                        file.Extension.Equals(".db-shm", StringComparison.OrdinalIgnoreCase))
+                    for (int i = 0; i < allFiles.Count; i++)
                     {
-                        continue;
+                        var file = allFiles[i];
+                        job.CurrentFile = file.Name;
+
+                        string relativePath = Path.GetRelativePath(pack.PackDirectory, file.FullName)
+                            .Replace('\\', '/');
+
+                        var entry = archive.CreateEntry(relativePath, CompressionLevel.Fastest);
+
+                        // Open with FileShare.ReadWrite so SQLite's lock is bypassed
+                        await using var fileStream = new FileStream(
+                            file.FullName,
+                            FileMode.Open,
+                            FileAccess.Read,
+                            FileShare.ReadWrite,
+                            bufferSize: 81920,
+                            useAsync: true);
+
+                        await using var entryStream = entry.Open();
+                        await fileStream.CopyToAsync(entryStream);
+
+                        job.ProcessedFiles = i + 1;
+                        job.Percent = allFiles.Count == 0 ? 100 : (int)Math.Round((i + 1) * 100.0 / allFiles.Count);
                     }
-
-                    // Compute relative path inside the zip archive
-                    string relativePath = Path.GetRelativePath(pack.PackDirectory, file.FullName)
-                                              .Replace('\\', '/');
-
-                    var entry = archive.CreateEntry(relativePath, CompressionLevel.Optimal);
-
-                    // Open with FileShare.ReadWrite so SQLite's lock is bypassed
-                    await using var fileStream = new FileStream(
-                        file.FullName,
-                        FileMode.Open,
-                        FileAccess.Read,
-                        FileShare.ReadWrite);
-
-                    await using var entryStream = entry.Open();
-                    await fileStream.CopyToAsync(entryStream, ct);
                 }
-            }
 
-            // 3. Return the archive to the browser as a downloadable stream
-            var fileBytes = await System.IO.File.ReadAllBytesAsync(tempZipPath, ct);
-            return File(fileBytes, "application/octet-stream", $"{packId}.docupack");
-        }
-        finally
-        {
-            if (System.IO.File.Exists(tempZipPath))
-            {
-                try { System.IO.File.Delete(tempZipPath); } catch { }
+                job.Percent = 100;
+                job.CurrentFile = "Ready for download";
+                job.State = "ready";
             }
-        }
+            catch (Exception ex)
+            {
+                job.State = "failed";
+                job.Error = ex.Message;
+                try { if (System.IO.File.Exists(tempZipPath)) System.IO.File.Delete(tempZipPath); } catch { }
+            }
+        });
+
+        return Ok(new { jobId });
+    }
+
+    [HttpGet("export/status/{jobId}")]
+    public ActionResult<ExportJobStatus> GetExportStatus(string jobId)
+    {
+        if (!_exportJobs.TryGetValue(jobId, out var job))
+            return NotFound(new { error = "Export job not found." });
+
+        return Ok(job);
+    }
+
+    [HttpGet("export/download/{jobId}")]
+    public IActionResult DownloadExport(string jobId)
+    {
+        if (!_exportJobs.TryRemove(jobId, out var job) || job.State != "ready" || string.IsNullOrEmpty(job.TempZipPath))
+            return NotFound("Export file is not ready or has already been downloaded.");
+
+        if (!System.IO.File.Exists(job.TempZipPath))
+            return NotFound("Export temp file not found.");
+
+        // Streams directly from disk (supports >2 GB) and deletes temp file on dispose
+        var stream = new DeleteOnDisposeFileStream(job.TempZipPath);
+        return File(stream, "application/octet-stream", $"{job.PackId}.docupack", enableRangeProcessing: false);
     }
 
     [HttpPost("import")]
-    [RequestSizeLimit(1_000_000_000)] // 1 GB maximum bundle size
+    [RequestSizeLimit(5_368_709_120)] // 5 GB maximum bundle size
     public async Task<ActionResult<PackOperationResult>> ImportPack(IFormFile file, CancellationToken ct)
     {
         if (file is null || file.Length == 0)

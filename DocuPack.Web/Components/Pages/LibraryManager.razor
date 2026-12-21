@@ -106,9 +106,12 @@
                             </button>
 
                             <!-- Export Button -->
-                            <a href="api/management/@selectedPackId/export" class="dp-btn-action secondary sm" title="Export this library as a portable .docupack">
-                                📦 Export .docupack
-                            </a>
+                            <button class="dp-btn-action secondary sm"
+                                    @onclick="StartExportAsync"
+                                    disabled="@isExporting"
+                                    title="Export this library as a portable .docupack">
+                                @(isExporting ? $"⏳ Exporting ({exportPercent}%)..." : "📦 Export .docupack")
+                            </button>
 
                             <!-- Delete Library Button -->
                             <button class="dp-btn-row-action delete sm" @onclick="DeleteCurrentLibrary" title="Permanently delete this entire library">
@@ -136,13 +139,26 @@
                     </div>
                     <div class="dp-stat-box">
                         <span class="dp-stat-value">@FormatBytes(documents.Sum(d => d.FileSizeBytes))</span>
-                        <span class="dp-stat-label">Total Storage</span>
+                        <span class="dp-stat-label">Total Storage (5 GB Max)</span>
                     </div>
                     <div class="dp-stat-box">
                         <span class="dp-stat-value">@documents.Sum(d => d.ChunkCount).ToString("N0")</span>
                         <span class="dp-stat-label">Vector Chunks</span>
                     </div>
                 </div>
+
+                @if (isExporting)
+                {
+                    <div class="dp-export-progress">
+                        <div class="dp-export-progress-top">
+                            <span>Exporting: @exportCurrentFile</span>
+                            <span>@exportProcessedFiles / @exportTotalFiles (@exportPercent%)</span>
+                        </div>
+                        <div class="dp-export-track">
+                            <div class="dp-export-fill" style="width: @(exportPercent)%"></div>
+                        </div>
+                    </div>
+                }
             </div>
 
             <!-- Drag & Drop Upload Card -->
@@ -306,7 +322,7 @@
                 <section class="dp-help-section">
                     <h5>2. Uploading &amp; Indexing Documents</h5>
                     <ul>
-                        <li>Drag and drop files into the upload box (or click <strong>Browse Local Files</strong>). Accepted formats are <code>.pdf</code>, <code>.docx</code>, <code>.doc</code>, and <code>.txt</code> (up to <strong>250 MB</strong> per file, 20 files per batch).</li>
+                        <li>Drag and drop files into the upload box (or click <strong>Browse Local Files</strong>). Accepted formats are <code>.pdf</code>, <code>.docx</code>, <code>.doc</code>, and <code>.txt</code> (up to <strong>250 MB</strong> per file, <strong>5 GB</strong> total per library).</li>
                         <li>Uploaded files are extracted, embedded, and vectorized locally into the active pack automatically.</li>
                         <li>Check the <strong>CHUNKS</strong> column in the table: if a scanned PDF shows <code>0</code> chunks, it likely lacks a selectable text layer.</li>
                     </ul>
@@ -315,8 +331,8 @@
                 <section class="dp-help-section">
                     <h5>3. Importing &amp; Exporting <code>.docupack</code> Archives</h5>
                     <ul>
-                        <li><strong>📦 Export .docupack</strong> downloads the active library (documents, vectors, full-text indexes, and configuration) as a single portable bundle.</li>
-                        <li><strong>Import .docupack</strong> mounts a pre-indexed <code>.docupack</code> or <code>.zip</code> archive (up to <strong>1 GB</strong>) so it is immediately searchable offline.</li>
+                        <li><strong>📦 Export .docupack</strong> builds a portable bundle in the background with a live progress bar, then streams it directly to your browser (up to <strong>5 GB</strong>).</li>
+                        <li><strong>Import .docupack</strong> mounts a pre-indexed <code>.docupack</code> or <code>.zip</code> archive (up to <strong>5 GB</strong>) so it is immediately searchable offline.</li>
                     </ul>
                 </section>
 
@@ -427,7 +443,7 @@
             <div class="dp-modal-header">
                 <div>
                     <h4 class="dp-modal-title">Import Knowledge Pack</h4>
-                    <span class="dp-modal-subtitle">Mount a pre-indexed .docupack archive</span>
+                    <span class="dp-modal-subtitle">Mount a pre-indexed .docupack archive (up to 5 GB)</span>
                 </div>
                 <button class="dp-clear-btn" @onclick="() => showImportModal = false">✕</button>
             </div>
@@ -705,6 +721,44 @@
         letter-spacing: 0.04em;
         margin-top: 2px;
         display: block;
+    }
+
+    /* Export Progress Bar */
+    .dp-export-progress {
+        margin-top: 12px;
+        padding: 10px 12px;
+        background: var(--dp-surface-elevated);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 10px;
+    }
+
+    .dp-export-progress-top {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.76rem;
+        color: #cbd5e1;
+        margin-bottom: 6px;
+        gap: 12px;
+    }
+
+        .dp-export-progress-top span:first-child {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+    .dp-export-track {
+        width: 100%;
+        height: 8px;
+        background: #0b0f19;
+        border-radius: 9999px;
+        overflow: hidden;
+    }
+
+    .dp-export-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #3b82f6, #10b981);
+        transition: width 0.25s ease;
     }
 
     /* Drag & Drop Card */
@@ -1214,6 +1268,12 @@
 
     private bool isUploading = false;
     private bool isImporting = false;
+    private bool isExporting = false;
+    private int exportPercent = 0;
+    private int exportProcessedFiles = 0;
+    private int exportTotalFiles = 0;
+    private string exportCurrentFile = "";
+
     private bool showCreateModal = false;
     private bool showImportModal = false;
     private bool showEditModal = false;
@@ -1223,6 +1283,21 @@
 
     private CreatePackRequest newPack = new();
     private UpdatePackManifestRequest editPack = new();
+
+    private sealed class ExportStartResponse
+    {
+        public string JobId { get; set; } = "";
+    }
+
+    private sealed class ExportStatusResponse
+    {
+        public string State { get; set; } = "";
+        public int ProcessedFiles { get; set; }
+        public int TotalFiles { get; set; }
+        public int Percent { get; set; }
+        public string CurrentFile { get; set; } = "";
+        public string? Error { get; set; }
+    }
 
     private IReadOnlyList<DocumentItemSummary> FilteredDocuments =>
         string.IsNullOrWhiteSpace(searchQuery)
@@ -1337,6 +1412,82 @@
         }
     }
 
+    private async Task StartExportAsync()
+    {
+        if (string.IsNullOrWhiteSpace(selectedPackId) || isExporting) return;
+
+        isExporting = true;
+        exportPercent = 0;
+        exportProcessedFiles = 0;
+        exportTotalFiles = 0;
+        exportCurrentFile = "Starting export...";
+        statusMessage = "";
+        isError = false;
+        StateHasChanged();
+
+        try
+        {
+            var startRes = await Http.PostAsync($"api/management/{selectedPackId}/export/start", null);
+            if (!startRes.IsSuccessStatusCode)
+            {
+                statusMessage = await startRes.Content.ReadAsStringAsync();
+                isError = true;
+                return;
+            }
+
+            var started = await startRes.Content.ReadFromJsonAsync<ExportStartResponse>();
+            if (string.IsNullOrWhiteSpace(started?.JobId))
+            {
+                statusMessage = "Failed to start export job.";
+                isError = true;
+                return;
+            }
+
+            while (true)
+            {
+                await Task.Delay(500);
+                var status = await Http.GetFromJsonAsync<ExportStatusResponse>($"api/management/export/status/{started.JobId}");
+                if (status is null)
+                {
+                    statusMessage = "Lost track of export job.";
+                    isError = true;
+                    return;
+                }
+
+                exportPercent = status.Percent;
+                exportProcessedFiles = status.ProcessedFiles;
+                exportTotalFiles = status.TotalFiles;
+                exportCurrentFile = status.CurrentFile;
+                StateHasChanged();
+
+                if (status.State == "ready")
+                {
+                    await JS.InvokeVoidAsync("eval", $"window.location.href = 'api/management/export/download/{started.JobId}'");
+                    statusMessage = $"Export complete ({exportTotalFiles} files). Download started.";
+                    isError = false;
+                    break;
+                }
+
+                if (status.State == "failed")
+                {
+                    statusMessage = $"Export failed: {status.Error}";
+                    isError = true;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            statusMessage = $"Export error: {ex.Message}";
+            isError = true;
+        }
+        finally
+        {
+            isExporting = false;
+            StateHasChanged();
+        }
+    }
+
     private async Task HandleFileUpload(InputFileChangeEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(selectedPackId)) return;
@@ -1438,7 +1589,7 @@
         try
         {
             using var content = new MultipartFormDataContent();
-            var fileContent = new StreamContent(file.OpenReadStream(maxAllowedSize: 1_000_000_000)); // 1 GB max bundle
+            var fileContent = new StreamContent(file.OpenReadStream(maxAllowedSize: 5_368_709_120)); // 5 GB max bundle
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
             content.Add(fileContent, "file", file.Name);
 
