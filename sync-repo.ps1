@@ -2,6 +2,18 @@ $ErrorActionPreference = "Stop"
 $ProjectName = Split-Path -Leaf $PSScriptRoot
 $ExcludeFile = Join-Path $PSScriptRoot ".rclone-exclude.txt"
 
+# Ensure Windows maps code extensions to text/plain so rclone doesn't upload them as application/octet-stream
+foreach ($ext in @(".razor", ".cs", ".csproj", ".slnx", ".json", ".ps1", ".md")) {
+    $regPath = "HKCU:\Software\Classes\$ext"
+    if (-not (Test-Path $regPath)) {
+        New-Item -Path $regPath -Force | Out-Null
+    }
+    $currentType = (Get-ItemProperty -Path $regPath -Name "Content Type" -ErrorAction SilentlyContinue)."Content Type"
+    if (-not $currentType -or $currentType -eq "application/octet-stream") {
+        Set-ItemProperty -Path $regPath -Name "Content Type" -Value "text/plain"
+    }
+}
+
 if (-not (Test-Path $ExcludeFile)) {
 @"
 bin/
@@ -17,9 +29,12 @@ publish/
 *.db-shm
 *.dll
 *.pdb
+*.onnx
+*.onnx.data
 appsettings.Production.json
 .env
 **/Libraries/**
+**/Models/**
 chat_history.db
 chat_history.db-shm
 chat_history.db-wal

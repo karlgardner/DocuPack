@@ -141,8 +141,20 @@
                     {
                         if (msg.Role.Equals("user", StringComparison.OrdinalIgnoreCase))
                         {
+                            var (scopedFile, _) = ExtractQuotedFileMention(msg.Content);
+                            bool isMatched = !string.IsNullOrEmpty(scopedFile) && IsFileInActivePack(scopedFile);
                             <div class="dp-msg user">
                                 <div class="dp-msg-role">You</div>
+                                @if (!string.IsNullOrEmpty(scopedFile))
+                                {
+                                    <div class="dp-scope-chip-row">
+                                        <span class="dp-scope-chip @(isMatched ? "is-matched" : "is-missing")"
+                                              title="@(isMatched ? "Scoped strictly to this document" : "Document not found in active pack index; fell back to general search")">
+                                            <span>@(isMatched ? "🎯 Scoped to:" : "⚠️ Not found:")</span>
+                                            <span class="dp-scope-chip-name">@scopedFile</span>
+                                        </span>
+                                    </div>
+                                }
                                 <div class="dp-msg-content">@msg.Content</div>
                             </div>
                         }
@@ -256,18 +268,49 @@
 
                 <!-- Bottom Query Input -->
                 <div class="dp-search-container">
+                    @if (showMentionDropdown && filteredMentionFiles.Count > 0)
+                    {
+                        <div class="dp-mention-dropdown">
+                            <div class="dp-mention-header">Select a document to scope context</div>
+                            @for (int i = 0; i < filteredMentionFiles.Count; i++)
+                            {
+                                var index = i;
+                                var fileName = filteredMentionFiles[i];
+                                <button type="button"
+                                        class="dp-mention-item @(index == mentionSelectedIndex ? "is-selected" : "")"
+                                        @onclick="() => SelectMentionFile(fileName)"
+                                        @onmouseenter="() => mentionSelectedIndex = index">
+                                    <span class="dp-mention-icon">📄</span>
+                                    <span class="dp-mention-name">@fileName</span>
+                                </button>
+                            }
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrEmpty(draftTargetFile))
+                    {
+                        bool draftMatched = IsFileInActivePack(draftTargetFile);
+                        <div class="dp-draft-scope-bar">
+                            <span class="dp-scope-chip @(draftMatched ? "is-matched" : "is-missing")">
+                                <span>@(draftMatched ? "🎯 Scoped to:" : "⚠️ Not found in index:")</span>
+                                <span class="dp-scope-chip-name">@draftTargetFile</span>
+                                <button type="button" class="dp-scope-chip-remove" @onclick="RemoveDraftScope" title="Remove document scope">✕</button>
+                            </span>
+                        </div>
+                    }
+
                     <div class="dp-search-box @(isStreaming ? "is-loading" : "")">
                         <input type="text"
                                class="dp-input"
-                               placeholder="Ask anything across this library... (Tip: use @@&quot;filename.docx&quot; to target a specific document)"
-                               @bind="userQuestion"
-                               @bind:event="oninput"
+                               placeholder="Ask anything across this library... (Tip: type @@ to pick a document)"
+                               value="@userQuestion"
+                               @oninput="OnQuestionInput"
                                @onkeydown="HandleKeyDown"
                                disabled="@(isSubmitting || isStreaming || !(activePack?.IsLicensed ?? false))" />
 
                         @if (!string.IsNullOrWhiteSpace(userQuestion) && !isStreaming && !isSubmitting)
                         {
-                            <button class="dp-clear-btn" @onclick="() => userQuestion = string.Empty">✕</button>
+                            <button class="dp-clear-btn" @onclick="ClearQuestion">✕</button>
                         }
 
                         <button class="dp-submit-btn" @onclick="SubmitQuestion" disabled="@(isSubmitting || isStreaming || string.IsNullOrWhiteSpace(userQuestion) || !(activePack?.IsLicensed ?? false))">
@@ -681,6 +724,62 @@
         color: #f3f4f6;
     }
 
+    /* Targeted Document Scope Chips */
+    .dp-scope-chip-row,
+    .dp-draft-scope-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+    }
+
+    .dp-scope-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        font-size: 0.76rem;
+        font-weight: 600;
+        border: 1px solid transparent;
+    }
+
+        .dp-scope-chip.is-matched {
+            background: rgba(16, 185, 129, 0.14);
+            border-color: rgba(16, 185, 129, 0.35);
+            color: #34d399;
+        }
+
+        .dp-scope-chip.is-missing {
+            background: rgba(245, 158, 11, 0.14);
+            border-color: rgba(245, 158, 11, 0.38);
+            color: #fbbf24;
+        }
+
+    .dp-scope-chip-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 340px;
+        color: #f9fafb;
+    }
+
+    .dp-scope-chip-remove {
+        background: none;
+        border: none;
+        color: inherit;
+        cursor: pointer;
+        font-size: 0.78rem;
+        line-height: 1;
+        padding: 0 2px;
+        opacity: 0.75;
+    }
+
+        .dp-scope-chip-remove:hover {
+            opacity: 1;
+        }
+
     .dp-stream-cursor {
         display: inline-block;
         color: #60a5fa;
@@ -795,6 +894,58 @@
         margin-top: auto;
         flex-shrink: 0;
         z-index: 10;
+    }
+
+    /* @@ Mention Autocomplete Dropdown */
+    .dp-mention-dropdown {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: calc(100% - 8px);
+        background: var(--dp-surface);
+        border: 1px solid var(--dp-surface-border);
+        border-radius: 12px;
+        box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45);
+        max-height: 260px;
+        overflow-y: auto;
+        z-index: 40;
+        padding: 6px;
+    }
+
+    .dp-mention-header {
+        font-size: 0.7rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--dp-text-muted);
+        padding: 4px 10px 6px 10px;
+    }
+
+    .dp-mention-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: transparent;
+        border: none;
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: var(--dp-text);
+        font-size: 0.88rem;
+        text-align: left;
+        cursor: pointer;
+    }
+
+        .dp-mention-item:hover,
+        .dp-mention-item.is-selected {
+            background: rgba(59, 130, 246, 0.18);
+            color: #ffffff;
+        }
+
+    .dp-mention-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .dp-search-box {
@@ -914,8 +1065,20 @@
     private string streamingText = "";
     private List<SourceCitation> liveCitations = [];
 
+    // @ Mention Autocomplete State
+    private List<string> packFileNames = [];
+    private bool showMentionDropdown = false;
+    private List<string> filteredMentionFiles = [];
+    private int mentionSelectedIndex = 0;
+    private int mentionStartIndex = -1;
+
     // Strictly requires quotes around the target file name: @"filename" or @'filename'
-    private static readonly Regex QuotedFileMentionRegex = new("@[\"']([^\"']+)[\"']", RegexOptions.Compiled);
+    private static readonly Regex QuotedFileMentionRegex = new("@[\"'\"']([^\"']+)[\"']", RegexOptions.Compiled);
+
+    private string? draftTargetFile => ExtractQuotedFileMention(userQuestion).TargetFile;
+
+    private bool IsFileInActivePack(string fileName) =>
+        packFileNames.Any(f => string.Equals(f, fileName, StringComparison.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync()
     {
@@ -929,6 +1092,7 @@
                 selectedPackId = availablePacks[0].Id;
                 activePack = availablePacks[0];
                 await LoadSessionsForPack(selectedPackId);
+                await LoadPackFileNamesAsync(selectedPackId);
             }
         }
         catch { }
@@ -938,6 +1102,103 @@
     {
         activePack = availablePacks.FirstOrDefault(p => p.Id == selectedPackId);
         await LoadSessionsForPack(selectedPackId);
+        await LoadPackFileNamesAsync(selectedPackId);
+    }
+
+    private async Task LoadPackFileNamesAsync(string packId)
+    {
+        packFileNames = [];
+        CloseMentionDropdown();
+
+        var pack = PackManager.GetPack(packId);
+        if (pack is null) return;
+
+        try
+        {
+            var docs = await pack.VectorStore.GetIndexedDocumentsAsync();
+            packFileNames = docs.Keys
+                .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch { }
+    }
+
+    private void OnQuestionInput(ChangeEventArgs e)
+    {
+        userQuestion = e.Value?.ToString() ?? string.Empty;
+
+        int atIndex = userQuestion.LastIndexOf('@');
+        if (atIndex < 0)
+        {
+            CloseMentionDropdown();
+            return;
+        }
+
+        string afterAt = userQuestion[(atIndex + 1)..];
+
+        // If already quoted/closed or contains a trailing space after a closed mention, close dropdown
+        if (afterAt.StartsWith("\"") || afterAt.StartsWith("'"))
+        {
+            CloseMentionDropdown();
+            return;
+        }
+
+        // Only trigger when '@' is at the start of input or preceded by whitespace
+        if (atIndex > 0 && !char.IsWhiteSpace(userQuestion[atIndex - 1]))
+        {
+            CloseMentionDropdown();
+            return;
+        }
+
+        mentionStartIndex = atIndex;
+        string filter = afterAt.Trim();
+
+        filteredMentionFiles = string.IsNullOrEmpty(filter)
+            ? packFileNames.Take(20).ToList()
+            : packFileNames
+                .Where(f => f.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                .Take(20)
+                .ToList();
+
+        showMentionDropdown = filteredMentionFiles.Count > 0;
+        mentionSelectedIndex = 0;
+    }
+
+    private void SelectMentionFile(string fileName)
+    {
+        if (mentionStartIndex < 0 || mentionStartIndex > userQuestion.Length)
+        {
+            CloseMentionDropdown();
+            return;
+        }
+
+        string prefix = userQuestion[..mentionStartIndex];
+        userQuestion = $"{prefix}@\"{fileName}\" ";
+        CloseMentionDropdown();
+    }
+
+    private void RemoveDraftScope()
+    {
+        var match = QuotedFileMentionRegex.Match(userQuestion);
+        if (match.Success)
+        {
+            userQuestion = userQuestion.Remove(match.Index, match.Length).TrimStart();
+        }
+        CloseMentionDropdown();
+    }
+
+    private void CloseMentionDropdown()
+    {
+        showMentionDropdown = false;
+        filteredMentionFiles = [];
+        mentionSelectedIndex = 0;
+        mentionStartIndex = -1;
+    }
+
+    private void ClearQuestion()
+    {
+        userQuestion = string.Empty;
+        CloseMentionDropdown();
     }
 
     private async Task LoadSessionsForPack(string packId)
@@ -983,11 +1244,36 @@
     private async Task RunSampleQuery(string sample)
     {
         userQuestion = sample;
+        CloseMentionDropdown();
         await SubmitQuestion();
     }
 
     private async Task HandleKeyDown(KeyboardEventArgs e)
     {
+        if (showMentionDropdown && filteredMentionFiles.Count > 0)
+        {
+            if (e.Key == "ArrowDown")
+            {
+                mentionSelectedIndex = (mentionSelectedIndex + 1) % filteredMentionFiles.Count;
+                return;
+            }
+            if (e.Key == "ArrowUp")
+            {
+                mentionSelectedIndex = (mentionSelectedIndex - 1 + filteredMentionFiles.Count) % filteredMentionFiles.Count;
+                return;
+            }
+            if (e.Key == "Enter" || e.Key == "Tab")
+            {
+                SelectMentionFile(filteredMentionFiles[mentionSelectedIndex]);
+                return;
+            }
+            if (e.Key == "Escape")
+            {
+                CloseMentionDropdown();
+                return;
+            }
+        }
+
         if (e.Key == "Enter" && !isSubmitting && !isStreaming && !string.IsNullOrWhiteSpace(userQuestion))
         {
             await SubmitQuestion();
@@ -996,6 +1282,11 @@
 
     private static (string? TargetFile, string CleanedQuestion) ExtractQuotedFileMention(string question)
     {
+        if (string.IsNullOrWhiteSpace(question))
+        {
+            return (null, question);
+        }
+
         var match = QuotedFileMentionRegex.Match(question);
         if (!match.Success)
         {
@@ -1019,6 +1310,7 @@
         if (string.IsNullOrWhiteSpace(userQuestion) || activePack is null || !activePack.IsLicensed) return;
 
         isSubmitting = true;
+        CloseMentionDropdown();
 
         string question = userQuestion.Trim();
         userQuestion = string.Empty; // Clear text box immediately
@@ -1116,11 +1408,11 @@
 
                 // Context is clearly labeled with document metadata
                 contextBuilder.AppendLine($"""
-                    --- BEGIN DOCUMENT: "{file}" ({title}) | {locLabel} ---
-                    {match.Text}
-                    --- END DOCUMENT ---
+                --- BEGIN DOCUMENT: "{file}" ({title}) | {locLabel} ---
+                {match.Text}
+                --- END DOCUMENT ---
 
-                    """);
+                """);
             }
 
             liveCitations = citations;
@@ -1130,22 +1422,22 @@
             string systemDirective = string.IsNullOrEmpty(targetFile)
                 ? pack.Manifest.SystemPrompt
                 : $"""
-                  {pack.Manifest.SystemPrompt}
+                {pack.Manifest.SystemPrompt}
 
-                  CRITICAL DIRECTIVE:
-                  The user has explicitly scoped this inquiry to document "{targetFile}".
-                  All excerpts provided below under AUTHORITATIVE GROUNDING CONTEXT are the direct contents of this document.
-                  NEVER state that you cannot access files or documents. Answer the question using the provided text directly.
-                  """;
+                CRITICAL DIRECTIVE:
+                The user has explicitly scoped this inquiry to document "{targetFile}".
+                All excerpts provided below under AUTHORITATIVE GROUNDING CONTEXT are the direct contents of this document.
+                NEVER state that you cannot access files or documents. Answer the question using the provided text directly.
+                """;
 
             var chatHistory = new List<ChatMessage>
             {
                 new(ChatRole.System, $"""
-                    {systemDirective}
+                {systemDirective}
 
-                    --- AUTHORITATIVE GROUNDING CONTEXT ---
-                    {contextBuilder}
-                    """)
+                --- AUTHORITATIVE GROUNDING CONTEXT ---
+                {contextBuilder}
+                """)
             };
 
             // Inject previous turns from this conversation session (sliding window: last 6 turns)
