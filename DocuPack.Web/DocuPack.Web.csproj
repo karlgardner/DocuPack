@@ -6,6 +6,10 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 	</PropertyGroup>
 
+	<PropertyGroup>
+		<ApplicationIcon>docupack.ico</ApplicationIcon>
+	</PropertyGroup>
+	
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Extensions.AI" Version="10.11.0" />
 		<PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
@@ -17,16 +21,41 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <None Update="app.key">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </None>
-	  <None Update="public_key.pem">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </None>
+		<!-- Never copy or publish app.key — keys are distributed and installed separately -->
+		<None Remove="app.key" />
+		<Content Remove="app.key" />
+		<None Include="app.key" Condition="Exists('app.key')">
+			<CopyToOutputDirectory>Never</CopyToOutputDirectory>
+			<CopyToPublishDirectory>Never</CopyToPublishDirectory>
+		</None>
+
+		<!-- Keep public_key.pem so DocuPack can verify customer app.key signatures offline -->
+		<None Update="public_key.pem">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</None>
 	</ItemGroup>
 
 	<ItemGroup>
-	  <Folder Include="Libraries\autorepair\docs\" />
+		<!-- Remove default SDK-included items in Models/ and Libraries/ to avoid NETSDK1022 duplicates -->
+		<Content Remove="Models\**\*" />
+		<Content Remove="Libraries\**\*" />
+		<None Remove="Models\**\*" />
+		<None Remove="Libraries\**\*" />
+
+		<!-- Re-include everything once and copy to output & publish -->
+		<Content Include="Models\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</Content>
+		<Content Include="Libraries\**\*">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
+		<Folder Include="Libraries\autorepair\docs\" />
 	</ItemGroup>
 
 </Project>

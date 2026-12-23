@@ -2,7 +2,13 @@
   <Folder Name="/Solution Items/">
     <File Path=".rclone-exclude.txt" />
     <File Path="deploy.ps1" />
+    <File Path="docupack.ico" />
+    <File Path="DocuPack.iss" />
+    <File Path="Install-DocuPackKey.ps1" />
+    <File Path="make-icon.py" />
+    <File Path="Package-DocuPackKey.ps1" />
     <File Path="sync-repo.ps1" />
+    <File Path="WORKFLOW.md.docx" />
   </Folder>
   <Project Path="DocuPack.Cli/DocuPack.Cli.csproj" Id="7fc2aee5-ba09-4a0d-9fdf-d3ec8c34b3ed" />
   <Project Path="DocuPack.Core/DocuPack.Core.csproj" />

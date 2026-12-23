@@ -3,9 +3,6 @@ using DocuPack.Core.Models;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-
-
-
 TerminalBrand.Initialize(
     appName: "DocuPack - Offline License Key Generator",
     version: "1.0.0",
@@ -17,7 +14,7 @@ TerminalBrand.LogStatus("ENGINE", "Loading ONNX Runtime and SQLite Vector Store.
 while (true)
 {
     Console.WriteLine("1. Generate New ECDSA Key Pair (private_key.pem & public_key.pem)");
-    Console.WriteLine("2. Sign Application Key (Standard or Pro app.key)");
+    Console.WriteLine("2. Sign Application Key (Standard or Pro <Name>.key)");
     Console.WriteLine("3. Sign DocuPack Library Key (pack.lic)");
     Console.WriteLine("4. Exit");
     Console.Write("\nSelect option (1-4): ");
@@ -69,6 +66,7 @@ static void SignApplicationKey()
 
     Console.Write("\nEnter Licensee Name (e.g. Karl Gardner): ");
     string name = Console.ReadLine()?.Trim() ?? "User";
+    if (string.IsNullOrWhiteSpace(name)) name = "User";
 
     Console.Write("Enter Email: ");
     string email = Console.ReadLine()?.Trim() ?? "user@example.com";
@@ -102,11 +100,13 @@ static void SignApplicationKey()
     };
 
     string token = SignPayload(payload);
-    File.WriteAllText("app.key", token);
+    string safeName = SanitizeFileName(name);
+    string fileName = $"{safeName}.key";
+    File.WriteAllText(fileName, token);
 
-    Console.WriteLine($"\n[SUCCESS] Generated {edition} app.key:");
+    Console.WriteLine($"\n[SUCCESS] Generated {edition} key '{fileName}':");
     Console.WriteLine(token);
-    Console.WriteLine("\n-> Copy 'app.key' into the DocuPack.Web root folder to apply.");
+    Console.WriteLine($"\n-> Upload '{fileName}' via the /licenses Key Management page (it will be saved as app.key).");
 }
 
 static void SignPackKey()
@@ -137,6 +137,16 @@ static void SignPackKey()
 
     Console.WriteLine($"\n[SUCCESS] Generated {packId}.lic:");
     Console.WriteLine(token);
+}
+
+static string SanitizeFileName(string name)
+{
+    var invalidChars = Path.GetInvalidFileNameChars();
+    var cleaned = new string(name
+        .Where(c => !char.IsWhiteSpace(c) && !invalidChars.Contains(c))
+        .ToArray());
+
+    return string.IsNullOrWhiteSpace(cleaned) ? "User" : cleaned;
 }
 
 static string SignPayload<T>(T payload)

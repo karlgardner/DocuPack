@@ -40,8 +40,9 @@
         <div class="dp-header-actions">
             @if (licenseInfo != null)
             {
-                <div class="dp-license-pill @(licenseInfo.IsProOrCommercial ? "is-pro" : "")"
-                     title="@($"{licenseInfo.Edition} License: {licenseInfo.Licensee} ({licenseInfo.Email})")">
+                <a href="/licenses"
+                   class="dp-license-pill @(licenseInfo.IsProOrCommercial ? "is-pro" : "")"
+                   title="@($"{licenseInfo.Edition} License: {licenseInfo.Licensee} ({licenseInfo.Email}) — Click to manage license keys")">
                     <span class="dp-license-icon">@(licenseInfo.IsProOrCommercial ? "⭐" : "🛡️")</span>
                     <span class="dp-license-text">@licenseInfo.Edition</span>
 
@@ -55,7 +56,16 @@
                     {
                         <span class="dp-license-email">&lt;@licenseInfo.Email&gt;</span>
                     }
-                </div>
+                </a>
+            }
+            else
+            {
+                <a href="/licenses"
+                   class="dp-license-pill"
+                   title="Click to upload or manage license keys">
+                    <span class="dp-license-icon">🔑</span>
+                    <span class="dp-license-text">Manage License</span>
+                </a>
             }
 
             <div class="dp-pack-selector-wrap">
@@ -550,13 +560,28 @@
         font-weight: 600;
         padding: 5px 14px;
         border-radius: 9999px;
+        text-decoration: none;
+        cursor: pointer;
+        transition: all 0.15s ease;
     }
+
+        .dp-license-pill:hover {
+            background: rgba(55, 65, 81, 0.95);
+            border-color: #6b7280;
+            color: #f9fafb;
+        }
 
         .dp-license-pill.is-pro {
             background: rgba(59, 130, 246, 0.12);
             border-color: rgba(59, 130, 246, 0.35);
             color: #93c5fd;
         }
+
+            .dp-license-pill.is-pro:hover {
+                background: rgba(59, 130, 246, 0.22);
+                border-color: rgba(96, 165, 250, 0.65);
+                color: #dbeafe;
+            }
 
     .dp-pack-selector-wrap {
         display: flex;
