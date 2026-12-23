@@ -10,3 +10,6 @@ obj/
 *.onnx
 *.onnx.data
 *.bin
+dist-installer/
+dist-keys/
+publish/
