@@ -1,0 +1,6 @@
+{
+  "ActiveProvider": "OpenAI",
+  "OpenAiApiKey": "local",
+  "OpenAiModel": "qwen2.5-7b-instruct:2",
+  "OpenAiEndpoint": "http://192.168.68.10:1234/v1"
+}

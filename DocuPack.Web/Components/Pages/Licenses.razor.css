@@ -1,0 +1,432 @@
+/* CSS for Licenses component */
+.dp-workspace {
+    --dp-bg: #0b0f19;
+    --dp-surface: #111827;
+    --dp-surface-elevated: #1f2937;
+    --dp-surface-border: #374151;
+    --dp-primary: #3b82f6;
+    --dp-accent: #10b981;
+    --dp-text: #f9fafb;
+    --dp-text-muted: #9ca3af;
+    --dp-radius: 12px;
+    --dp-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background-color: var(--dp-bg);
+    color: var(--dp-text);
+    font-family: var(--dp-font);
+    display: flex;
+    flex-direction: column;
+}
+
+.dp-header {
+    min-height: 64px;
+    flex-shrink: 0;
+    background: rgba(17, 24, 39, 0.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--dp-surface-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 1.5rem;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+}
+
+.dp-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.dp-logo-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #3b82f6, #10b981);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    flex-shrink: 0;
+}
+
+.dp-title {
+    font-weight: 700;
+    font-size: 1.1rem;
+    display: block;
+}
+
+.dp-version {
+    font-size: 0.7rem;
+    color: var(--dp-text-muted);
+    text-transform: uppercase;
+}
+
+.dp-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+}
+
+.dp-license-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(31, 41, 55, 0.85);
+    border: 1px solid var(--dp-surface-border);
+    color: var(--dp-text-muted);
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 9999px;
+    white-space: nowrap;
+}
+
+    .dp-license-pill.is-pro {
+        background: rgba(59, 130, 246, 0.12);
+        border-color: rgba(59, 130, 246, 0.35);
+        color: #93c5fd;
+    }
+
+.dp-status-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    color: #34d399;
+    font-size: 0.75rem;
+    padding: 6px 12px;
+    border-radius: 9999px;
+    white-space: nowrap;
+}
+
+.dp-dot-pulse {
+    width: 7px;
+    height: 7px;
+    background-color: #10b981;
+    border-radius: 50%;
+    box-shadow: 0 0 8px #10b981;
+}
+
+.dp-btn-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--dp-surface-elevated);
+    border: 1px solid var(--dp-surface-border);
+    color: var(--dp-text);
+    padding: 6px 12px;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 0.8rem;
+    font-weight: 500;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+    .dp-btn-action:hover {
+        background: #374151;
+        border-color: #4b5563;
+        color: #ffffff;
+    }
+
+.dp-main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 2rem 1.25rem 2.5rem 1.25rem;
+}
+
+.dp-licenses-container {
+    max-width: 760px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.dp-page-header {
+    text-align: center;
+    margin-bottom: 0.25rem;
+}
+
+.dp-persona-tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    color: #60a5fa;
+    background: rgba(59, 130, 246, 0.1);
+    border: 1px solid rgba(59, 130, 246, 0.25);
+    padding: 4px 10px;
+    border-radius: 9999px;
+    margin-bottom: 0.6rem;
+    font-weight: 600;
+}
+
+.dp-persona-title {
+    font-size: 2rem;
+    font-weight: 800;
+    margin: 0 0 0.45rem 0;
+    color: #f9fafb;
+}
+
+.dp-persona-desc {
+    color: var(--dp-text-muted);
+    font-size: 0.95rem;
+    line-height: 1.6;
+    margin: 0;
+}
+
+.dp-card {
+    background: var(--dp-surface);
+    border: 1px solid var(--dp-surface-border);
+    border-radius: 14px;
+    padding: 1.5rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.dp-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.dp-card-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    margin: 0 0 0.25rem 0;
+    color: #f9fafb;
+}
+
+.dp-card-subtitle {
+    font-size: 0.88rem;
+    color: var(--dp-text-muted);
+    margin: 0;
+    line-height: 1.5;
+}
+
+code {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.86em;
+    background: rgba(31, 41, 55, 0.95);
+    border: 1px solid #374151;
+    padding: 1px 6px;
+    border-radius: 4px;
+    color: #93c5fd;
+    word-break: break-word;
+}
+
+.dp-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 9999px;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.dp-badge-ok {
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    color: #34d399;
+}
+
+.dp-badge-warn {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    color: #fbbf24;
+}
+
+.dp-badge-err {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.38);
+    color: #f87171;
+}
+
+.dp-status-row {
+    font-size: 0.86rem;
+    color: #d1d5db;
+    background: rgba(31, 41, 55, 0.65);
+    border: 1px solid var(--dp-surface-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    overflow-wrap: break-word;
+}
+
+.dp-field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dp-label-micro {
+    font-size: 0.68rem;
+    color: var(--dp-text-muted);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+}
+
+.dp-select {
+    background: var(--dp-surface-elevated);
+    border: 1px solid var(--dp-surface-border);
+    color: var(--dp-text);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 0.92rem;
+    outline: none;
+    cursor: pointer;
+    width: 100%;
+}
+
+    .dp-select:focus {
+        border-color: var(--dp-primary);
+    }
+
+.dp-dropzone {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 2rem 1.25rem;
+    background: rgba(11, 15, 25, 0.65);
+    border: 2px dashed #4b5563;
+    border-radius: 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+    .dp-dropzone:hover,
+    .dp-dropzone:focus-within,
+    .dp-dropzone.is-dragover {
+        border-color: var(--dp-primary);
+        background: rgba(59, 130, 246, 0.12);
+    }
+
+.dp-dropzone-icon {
+    font-size: 1.6rem;
+    line-height: 1;
+}
+
+.dp-dropzone-title {
+    font-size: 0.94rem;
+    font-weight: 600;
+    color: #f3f4f6;
+}
+
+.dp-dropzone-hint {
+    font-size: 0.8rem;
+    color: var(--dp-text-muted);
+}
+
+.dp-dropzone ::deep .dp-file-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.dp-alert {
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 0.88rem;
+    font-weight: 500;
+    overflow-wrap: break-word;
+}
+
+.dp-alert-ok {
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    color: #6ee7b7;
+}
+
+.dp-alert-err {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+
+.dp-empty-note {
+    font-size: 0.88rem;
+    color: var(--dp-text-muted);
+    padding: 0.75rem 0;
+}
+
+.dp-footer {
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--dp-text-muted);
+    padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)) 1rem;
+    border-top: 1px solid rgba(55, 65, 81, 0.45);
+    flex-shrink: 0;
+}
+
+/* Mobile Responsive Styles */
+@media (max-width: 768px) {
+    .dp-header {
+        flex-wrap: wrap;
+        padding: 0.6rem 0.85rem;
+    }
+
+    .dp-header-actions {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 0.5rem;
+    }
+
+    .dp-status-pill,
+    .dp-license-email,
+    .dp-license-divider {
+        display: none;
+    }
+
+    .dp-btn-action {
+        padding: 8px 12px;
+        font-size: 0.82rem;
+    }
+
+    .dp-main {
+        padding: 1.25rem 0.85rem 2rem 0.85rem;
+    }
+
+    .dp-persona-title {
+        font-size: 1.55rem;
+    }
+
+    .dp-persona-desc {
+        font-size: 0.9rem;
+    }
+
+    .dp-card {
+        padding: 1.1rem;
+    }
+
+    .dp-card-header {
+        flex-direction: column;
+        gap: 0.6rem;
+    }
+
+    .dp-dropzone {
+        padding: 1.65rem 1rem;
+    }
+}

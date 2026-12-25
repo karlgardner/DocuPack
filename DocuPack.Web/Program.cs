@@ -1,3 +1,4 @@
+using DocuPack.Core.Branding;
 using DocuPack.Core.Extractors;
 using DocuPack.Core.Licensing;
 using DocuPack.Core.Models;
@@ -7,8 +8,8 @@ using DocuPack.Engine.Inference;
 using DocuPack.Engine.Management;
 using DocuPack.Engine.Storage;
 using DocuPack.Web.Components;
+using DocuPack.Web.Services;
 using Microsoft.Extensions.AI;
-using DocuPack.Core.Branding;
 
 TerminalBrand.Initialize(
     appName: "DocuPack - Server",
@@ -84,16 +85,24 @@ else
     Console.WriteLine("[WARN] Embedding model weights missing from models/embeddings/");
 }
 
-// 7. Register In-Process Small Language Model (Phi-3.5-mini INT4)
+// 7. Register Dynamic AI Provider (Local In-Process Phi-3.5-mini INT4 or OpenAI for Pro/Commercial)
 string slmModelDir = Path.Combine(builder.Environment.ContentRootPath, "models", "phi-3.5-mini-onnx");
+IChatClient? inProcessChatClient = null;
+
 if (Directory.Exists(slmModelDir))
 {
-    builder.Services.AddSingleton<IChatClient>(sp => new OnnxChatClient(slmModelDir));
+    inProcessChatClient = new OnnxChatClient(slmModelDir);
 }
 else
 {
     Console.WriteLine("[WARN] SLM ONNX model directory missing from models/phi-3.5-mini-onnx/");
 }
+
+builder.Services.AddSingleton<IChatClient>(_ =>
+    new DynamicChatClient(
+        inProcessClient: inProcessChatClient,
+        licenseVerifier: licenseVerifier,
+        contentRootPath: builder.Environment.ContentRootPath));
 
 var app = builder.Build();
 

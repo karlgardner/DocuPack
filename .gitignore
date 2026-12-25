@@ -6,10 +6,11 @@ obj/
 *.db
 *.db-shm
 *.db-wal
-**/Models/
 *.onnx
 *.onnx.data
 *.bin
 dist-installer/
 dist-keys/
 publish/
+DocuPack.Web/Models/embeddings
+DocuPack.Web/Models/phi-3.5-mini-onnx

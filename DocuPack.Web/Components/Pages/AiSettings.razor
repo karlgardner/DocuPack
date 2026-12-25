@@ -1,0 +1,221 @@
+﻿@page "/ai-settings"
+@rendermode InteractiveServer
+@using DocuPack.Web.Models
+
+<PageTitle>DocuPack - AI Provider Settings</PageTitle>
+
+<div class="dp-workspace">
+    <!-- Top Bar Navigation -->
+    <header class="dp-header">
+        <div class="dp-brand">
+            <div class="dp-logo-icon">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                    <line x1="12" y1="6" x2="16" y2="6"></line>
+                    <line x1="12" y1="10" x2="16" y2="10"></line>
+                </svg>
+            </div>
+            <div>
+                <span class="dp-title">DocuPack</span>
+                <span class="dp-version">v1.0 &bull; AI Provider Settings</span>
+            </div>
+        </div>
+
+        <div class="dp-header-actions">
+            @if (licenseInfo != null)
+            {
+                <a href="/licenses"
+                   class="dp-license-pill @(licenseInfo.IsProOrCommercial ? "is-pro" : "")"
+                   title="@($"{licenseInfo.Edition} License: {licenseInfo.Licensee} ({licenseInfo.Email}) — Click to manage license keys")">
+                    <span class="dp-license-icon">@(licenseInfo.IsProOrCommercial ? "⭐" : "🛡️")</span>
+                    <span class="dp-license-text">@licenseInfo.Edition</span>
+
+                    @if (!string.IsNullOrWhiteSpace(licenseInfo.Licensee) && licenseInfo.Licensee != "Unregistered")
+                    {
+                        <span class="dp-license-divider">&bull;</span>
+                        <span class="dp-license-name">@licenseInfo.Licensee</span>
+                    }
+                </a>
+            }
+
+            <a href="/" class="dp-btn-action" title="Return to DocuPack Workspace">
+                <span>&larr; Workspace</span>
+            </a>
+
+            <a href="/manage" class="dp-btn-action" title="Manage Collections & Documents">
+                <span>Manage Library</span>
+            </a>
+        </div>
+    </header>
+
+    <!-- Main Scroll Viewport -->
+    <main class="dp-main">
+        <div class="dp-settings-container">
+            <div class="dp-page-header">
+                <div class="dp-persona-tag">Inference Engine</div>
+                <h1 class="dp-persona-title">AI Provider Configuration</h1>
+                <p class="dp-persona-desc">
+                    Choose between the built-in <strong>Local In-Process AI</strong> or an external <strong>OpenAI</strong> provider.
+                    External providers are available exclusively to <strong>Pro / Commercial</strong> license holders.
+                </p>
+            </div>
+
+            @if (!isProLicensed)
+            {
+                <div class="dp-pro-gate-banner">
+                    <div class="dp-pro-gate-icon">🔒</div>
+                    <div class="dp-pro-gate-text">
+                        <strong>Pro License Required for OpenAI Provider</strong>
+                        <span>
+                            Your current installation is locked to <strong>Local In-Process AI</strong>.
+                            Upgrade or install a Pro/Commercial key in
+                            <a href="/licenses">Key Management</a> to enable OpenAI configuration.
+                        </span>
+                    </div>
+                </div>
+            }
+
+            <!-- Provider Selection Card -->
+            <section class="dp-card">
+                <div class="dp-card-header">
+                    <div>
+                        <h2 class="dp-card-title">Active AI Provider</h2>
+                        <p class="dp-card-subtitle">Select which engine handles chat synthesis for all library packs.</p>
+                    </div>
+                    <span class="dp-badge @(effectiveProvider == "OpenAI" ? "dp-badge-pro" : "dp-badge-ok")">
+                        @(effectiveProvider == "OpenAI" ? "OpenAI Active" : "In-Process Active")
+                    </span>
+                </div>
+
+                <div class="dp-provider-grid">
+                    <!-- Option 1: In-Process AI -->
+                    <label class="dp-provider-option @(settings.ActiveProvider != "OpenAI" || !isProLicensed ? "is-selected" : "")">
+                        <input type="radio"
+                               name="aiProvider"
+                               value="InProcess"
+                               checked="@(settings.ActiveProvider != "OpenAI" || !isProLicensed)"
+                               @onchange="@(() => SelectProvider("InProcess"))" />
+                        <div class="dp-provider-body">
+                            <div class="dp-provider-title-row">
+                                <span class="dp-provider-name">Local In-Process AI</span>
+                                <span class="dp-badge dp-badge-ok">Always Available</span>
+                            </div>
+                            <p class="dp-provider-desc">
+                                Runs 100% offline inside the DocuPack process with zero external API calls or costs.
+                            </p>
+                        </div>
+                    </label>
+
+                    <!-- Option 2: OpenAI Provider -->
+                    <label class="dp-provider-option @(settings.ActiveProvider == "OpenAI" && isProLicensed ? "is-selected" : "") @(!isProLicensed ? "is-locked" : "")">
+                        <input type="radio"
+                               name="aiProvider"
+                               value="OpenAI"
+                               disabled="@(!isProLicensed)"
+                               checked="@(settings.ActiveProvider == "OpenAI" && isProLicensed)"
+                               @onchange="@(() => SelectProvider("OpenAI"))" />
+                        <div class="dp-provider-body">
+                            <div class="dp-provider-title-row">
+                                <span class="dp-provider-name">OpenAI Provider</span>
+                                <span class="dp-badge @(isProLicensed ? "dp-badge-pro" : "dp-badge-warn")">
+                                    @(isProLicensed ? "Pro Unlocked" : "🔒 Pro Only")
+                                </span>
+                            </div>
+                            <p class="dp-provider-desc">
+                                Uses OpenAI (or any OpenAI-compatible API endpoint) for higher-speed cloud synthesis.
+                            </p>
+                        </div>
+                    </label>
+                </div>
+            </section>
+
+            <!-- OpenAI Credentials Card -->
+            <section class="dp-card @(!isProLicensed ? "is-dimmed" : "")">
+                <div class="dp-card-header">
+                    <div>
+                        <h2 class="dp-card-title">OpenAI Provider Configuration</h2>
+                        <p class="dp-card-subtitle">
+                            Stored locally in <code>ai-provider.json</code> on this machine. Only sent to the configured endpoint when OpenAI is active.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="dp-field-group">
+                    <label for="openaiKey" class="dp-label-micro">API KEY</label>
+                    <input id="openaiKey"
+                           type="password"
+                           class="dp-input"
+                           placeholder="sk-..."
+                           @bind="settings.OpenAiApiKey"
+                           disabled="@(!isProLicensed)" />
+                </div>
+
+                <div class="dp-field-row">
+                    <div class="dp-field-group">
+                        <label for="openaiModel" class="dp-label-micro">MODEL</label>
+                        <input id="openaiModel"
+                               type="text"
+                               class="dp-input"
+                               placeholder="gpt-4o-mini"
+                               @bind="settings.OpenAiModel"
+                               disabled="@(!isProLicensed)" />
+                    </div>
+
+                    <div class="dp-field-group">
+                        <label for="openaiEndpoint" class="dp-label-micro">BASE ENDPOINT URL</label>
+                        <input id="openaiEndpoint"
+                               type="text"
+                               class="dp-input"
+                               placeholder="https://api.openai.com/v1"
+                               @bind="settings.OpenAiEndpoint"
+                               disabled="@(!isProLicensed)" />
+                    </div>
+                </div>
+
+                <div class="dp-actions-row">
+                    <button type="button"
+                            class="dp-btn-secondary"
+                            @onclick="TestConnectionAsync"
+                            disabled="@(!isProLicensed || isTesting || isSaving)">
+                        @if (isTesting)
+                        {
+                            <span class="dp-spinner"></span>
+                            <span>Testing...</span>
+                        }
+                        else
+                        {
+                            <span>🔌 Test Connection</span>
+                        }
+                    </button>
+
+                    <button type="button"
+                            class="dp-btn-primary"
+                            @onclick="SaveSettingsAsync"
+                            disabled="@(isSaving || isTesting)">
+                        @(isSaving ? "Saving..." : "Save Configuration")
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrEmpty(testMessage))
+                {
+                    <div class="dp-alert @(testSucceeded ? "dp-alert-ok" : "dp-alert-err")">@testMessage</div>
+                }
+
+                @if (!string.IsNullOrEmpty(errorMessage))
+                {
+                    <div class="dp-alert dp-alert-err">@errorMessage</div>
+                }
+
+                @if (!string.IsNullOrEmpty(successMessage))
+                {
+                    <div class="dp-alert dp-alert-ok">@successMessage</div>
+                }
+            </section>
+        </div>
+    </main>
+
+    <footer class="dp-footer">
+        &copy; @DateTime.Now.Year Express Software. All rights reserved.
+    </footer>
+</div>
